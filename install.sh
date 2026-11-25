@@ -6,6 +6,7 @@
 #   ./install.sh trabalho   também liga os timers do GitLab e da agenda (precisa do local.env)
 #   ./install.sh spotify    o player do Spotify (spotifyd) e o serviço dele (precisa de Premium)
 #   ./install.sh deck       a página de botões para o celular (abre a porta 8766 na rede de casa)
+#   ./install.sh mcp        registra as ferramentas do Jarvis (servidor MCP) no Claude Code e no Claude Desktop
 #
 # Nada aqui usa sudo. O que precisa de pacote do sistema fica listado no fim, para você.
 set -euo pipefail
@@ -202,6 +203,27 @@ deck() {
   FALTA+=("Deck: com o celular no mesmo Wi-Fi, rode ~/.claude/bin/deck.py qr e leia o QR com a câmera")
 }
 
+mcp() {
+  passo "Ferramentas do Jarvis no Claude Code e no Claude Desktop (servidor MCP)"
+  local servidor="$HOME/.claude/bin/mcp_jarvis.py"
+  "$servidor" --teste
+  if command -v claude >/dev/null; then
+    claude mcp get jarvis >/dev/null 2>&1 || claude mcp add --scope user jarvis -- "$servidor"
+  fi
+  # o Desktop lê mcpServers do mesmo arquivo em que guarda as preferências: mexe só na chave jarvis
+  local conf="$HOME/.config/Claude/claude_desktop_config.json"
+  if [ -d "$(dirname "$conf")" ]; then
+    python3 - "$conf" "$servidor" <<'PY'
+import json, os, sys
+caminho, servidor = sys.argv[1], sys.argv[2]
+d = json.load(open(caminho)) if os.path.exists(caminho) else {}
+d.setdefault("mcpServers", {})["jarvis"] = {"command": servidor}
+json.dump(d, open(caminho, "w"), indent=2, ensure_ascii=False)
+PY
+    FALTA+=("fechar e abrir o Claude Desktop, para ele carregar o servidor jarvis")
+  fi
+}
+
 conferir_sistema() {
   for prog in wl-copy secret-tool pw-record notify-send gtk-launch claude; do
     command -v "$prog" >/dev/null || FALTA+=("instalar $prog")
@@ -220,6 +242,7 @@ case "${1:-tudo}" in
   trabalho) links; trabalho; resumo ;;
   spotify) links; spotify; resumo ;;
   deck) links; deck; resumo ;;
-  tudo) links; python_venv; voz; whisper; gnome; servicos; conferir_sistema; resumo ;;
+  mcp) links; mcp; resumo ;;
+  tudo) links; python_venv; voz; whisper; gnome; servicos; mcp; conferir_sistema; resumo ;;
   *) sed -n '2,10p' "$0"; exit 1 ;;
 esac

@@ -33,6 +33,16 @@ Assistente de voz para o meu Linux (GNOME com Wayland). Roda quase tudo localmen
 
 Os caminhos de sempre são links para este repositório. Editar em qualquer um dos dois lados é a mesma coisa.
 
+### Ferramentas (servidor MCP)
+
+`bin/mcp_jarvis.py` expõe as ações do Jarvis como ferramentas MCP: tarefas do quadro, pendências do GitLab, agenda, lembretes, memória, música, volume, futebol e notícias. Cada ferramenta só chama o script de sempre (`tarefa.sh`, `editar-tarefa.py`, `acao.py`...). O mesmo servidor atende três clientes:
+
+- o cérebro do Jarvis (`jarvis.comando_claude`), com `--strict-mcp-config` para nenhum outro servidor subir;
+- o Claude Code (`claude mcp add --scope user jarvis`);
+- o Claude Desktop (`mcpServers.jarvis` em `~/.config/Claude/claude_desktop_config.json`).
+
+`./install.sh mcp` registra nos dois últimos. `JARVIS_MCP=0` no `local.env` volta o cérebro aos scripts por Bash. Ferramenta nova: entra na lista `FERRAMENTAS` do `mcp_jarvis.py` e, se o Jarvis precisar saber quando usar, numa linha das `INSTRUCOES` do `jarvis.py`.
+
 ## Fora do repositório
 
 - `~/.config/jarvis/local.env`: endereço do GitLab, usuário e projeto, ou seja, o que é da empresa. O modelo está em `config/local.env.exemplo`.
@@ -48,6 +58,7 @@ cd ~/projetos/jarvis
 ./install.sh trabalho   # só na máquina do trabalho: timers do GitLab e da agenda
 ./install.sh spotify    # opcional, com Premium: o player do Spotify (spotifyd) e o login dele
 ./install.sh deck       # opcional: a página de botões para o celular (porta 8766 na rede de casa)
+./install.sh mcp        # registra as ferramentas no Claude Code e no Claude Desktop (o "tudo" já faz)
 ```
 
 ### Spotify

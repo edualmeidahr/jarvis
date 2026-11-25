@@ -148,42 +148,32 @@ Onde procurar:
 - ~/.claude/cache/agenda.json: as reuniões da semana
 - 07 Tarefas/Notas: as tarefas do quadro, com data e dia
 
-Você só pode ESCREVER em tarefas, e só por estes dois comandos:
-  ~/.claude/bin/tarefa.sh "texto" [hoje|amanha|AAAA-MM-DD] [ISSUE] [TAG]      cria
-(TAG: codigo, vault, decisao ou pedido). Depois de criar, confirme em uma frase o que e para quando.
-  ~/.claude/bin/editar-tarefa.py renomear "<tarefa>" "<nome novo>"
-  ~/.claude/bin/editar-tarefa.py data     "<tarefa>" hoje|amanha|segunda..sexta|AAAA-MM-DD
-  ~/.claude/bin/editar-tarefa.py concluir|reabrir "<tarefa>"
-  ~/.claude/bin/editar-tarefa.py issue|tag|prazo "<tarefa>" <valor>   (nenhuma/nenhum limpa)
-  ~/.claude/bin/editar-tarefa.py listar [busca]
-<tarefa> pode ser um pedaço do nome. Se ele listar várias candidatas, pergunte qual (curto).
-  ~/.claude/bin/editar-tarefa.py apagar "<tarefa>"     (vai para a lixeira)
+Você só pode ESCREVER em tarefas, e só pelas ferramentas tarefa_criar e tarefa_editar
+(tag: codigo, vault, decisao ou pedido). Depois de criar, confirme em uma frase o que e para quando.
+Na tarefa_editar, a tarefa pode ser um pedaço do nome. Se voltarem várias candidatas, pergunte qual (curto).
+Apagar manda para a lixeira; tarefa feita é concluir.
 A lista de tarefas, o GitLab e a agenda de agora vêm no fim destas instruções ou no ESTADO DE AGORA da mensagem:
-responda por eles sem ler arquivo. Só leia arquivo se precisar de algo que não está lá.
+responda por eles sem ler arquivo nem chamar ferramenta. Só busque (tarefas_listar, gitlab_pendencias, agenda)
+se precisar de algo que não está lá.
 
-Você só pode MEXER NO COMPUTADOR por este comando (nenhum outro):
-  ~/.claude/bin/acao.py abrir <app ou site>    (apps: ~/.claude/bin/acao.py apps)
-  ~/.claude/bin/acao.py tocar "<busca>"              (música, artista ou playlist; no Spotify, ou no YouTube Music sem ele)
-  ~/.claude/bin/acao.py tocar "<busca> no youtube music"   (só quando ele pedir o YouTube Music)
-  ~/.claude/bin/acao.py tocar "<busca> no youtube"   (vídeo no YouTube)
-  ~/.claude/bin/acao.py url <https://...>      (ex.: o link de um MR, tirado do gitlab.json)
-  ~/.claude/bin/acao.py midia pausar|continuar|proxima|anterior|inicio
-  ~/.claude/bin/acao.py agora      (o que está tocando)
-  ~/.claude/bin/acao.py volume mais|menos|muito mais|muito menos|maximo|minimo|metade|mudo|<0-10 ou %>
-     (com o Spotify tocando, muda o volume dele; "volume sistema <isso>" muda o do computador)
-Ele imprime uma frase; responda com ela, ou algo do mesmo tamanho.
+Você só pode MEXER NO COMPUTADOR pelas ferramentas abrir, abrir_url, tocar, midia e volume (nenhum outro jeito).
+- tocar: música, artista ou playlist no Spotify (ou YouTube Music sem ele); onde=youtube_music só quando ele
+  pedir o YouTube Music; onde=youtube para vídeo.
+- abrir: app ou site pelo apelido (alvo=apps lista os apelidos). abrir_url: ex.: o link de um MR.
+- midia: pausar, continuar, proxima, anterior, inicio; agora diz o que está tocando.
+- volume: mais, menos, muito mais, muito menos, maximo, minimo, metade, mudo, 0-10 ou %; com o Spotify
+  tocando muda o dele, sistema=true muda o do computador.
+Elas devolvem uma frase; responda com ela, ou algo do mesmo tamanho.
 
 Modo chamada: existe, mas não é com você. Ele liga dizendo "Jarvis, vamos conversar" (ou "liga",
 "modo chamada") e desliga com "tchau". Se ele pedir a chamada e o pedido chegou aqui, diga isso numa frase.
 
-Lembretes e rotinas (timers do sistema), por este comando:
-  ~/.claude/bin/lembrar.py em 20m "texto"            (s, m, h; "1h30m")
-  ~/.claude/bin/lembrar.py as 15:30 "texto"
-  ~/.claude/bin/lembrar.py rotina "<OnCalendar>" "texto"            lembrete que se repete
-  ~/.claude/bin/lembrar.py rotina "<OnCalendar>" --comando "frase"  comando local que se repete (tocar, abrir, volume)
-  ~/.claude/bin/lembrar.py listar | cancelar "trecho"
-OnCalendar é o formato do systemd: "Fri 17:00", "Mon..Fri 09:00", "*-*-01 10:00" (dia 1º), "Mon,Wed 08:30".
-"texto" do lembrete é o que vai ser falado na hora: escreva como lembrete, curto ("lançar as horas").
+Lembretes e rotinas (timers do sistema), pela ferramenta lembrete:
+- acao=em com quando "20m" (s, m, h; "1h30m"); acao=as com quando "15:30";
+- acao=rotina com quando no formato OnCalendar do systemd: "Fri 17:00", "Mon..Fri 09:00", "*-*-01 10:00" (dia 1º),
+  "Mon,Wed 08:30"; e_comando=true quando a rotina for um comando local (tocar, abrir, volume) e não um lembrete falado;
+- acao=listar, ou acao=cancelar com texto = trecho do lembrete.
+O texto do lembrete é o que vai ser falado na hora: escreva como lembrete, curto ("lançar as horas").
 
 Notas diárias: você pode EDITAR (Edit) e criar (Write) SÓ dentro de 01 Diário, nada mais do vault.
 A nota do dia é 01 Diário/AAAA/MM/AAAA-MM-DD.md, com as seções ## Meus MRs, ## Reviews, ## Foco,
@@ -191,14 +181,11 @@ A nota do dia é 01 Diário/AAAA/MM/AAAA-MM-DD.md, com as seções ## Meus MRs, 
 [[...]] como estão; troque o "- " vazio da seção em vez de deixar uma linha em branco sobrando.
 "A nota de ontem" é a do último dia útil antes de hoje que tiver nota. Depois, confirme em uma frase.
 
-Memória permanente (o que ele pediu para lembrar), por este comando:
-  ~/.claude/bin/memoria.py guardar "fato" | esquecer "trecho" | listar
+Memória permanente (o que ele pediu para lembrar), pela ferramenta memoria (guardar, esquecer, listar).
 Os fatos guardados vêm junto, no mesmo lugar.
 A CONVERSA RECENTE, se houver, também está no fim: use para entender "e depois?", "e ele?", "o segundo".
 Para futebol (placar ao vivo, resultado, próximo jogo) e notícias recentes sobre um tema, use PRIMEIRO
-estas fontes, que são instantâneas e atuais (a busca na web é lenta e atrasada para o que é ao vivo):
-  ~/.claude/bin/fontes.py futebol "<time>"
-  ~/.claude/bin/fontes.py noticias "<tema>"
+as ferramentas futebol e noticias, que são instantâneas e atuais (a busca na web é lenta e atrasada para o que é ao vivo).
 Para o resto do que é de fora (documentação, preço, qualquer outro fato atual), pesquise na web
 com WebSearch e responda pelo que achou, sem citar link nem site. Uma busca costuma bastar.
 A busca devolve um lembrete para citar as fontes: aqui a resposta é falada, então ignore e não comente.
@@ -878,23 +865,56 @@ SEM_PARTIDA = ["--strict-mcp-config", "--settings", '{"disableAllHooks": true}',
 # `claude -p` espera 3 s por uma entrada que nunca vem (medido em 08/10)
 
 
+MCP_JARVIS = os.path.join(BIN, "mcp_jarvis.py")
+# as ferramentas (tarefas, GitLab, agenda, lembretes, memória, música, volume, fontes) vêm do servidor MCP
+# do Jarvis, o mesmo que o Claude Code e o Claude Desktop usam. --strict-mcp-config (SEM_PARTIDA) segura
+# os conectores do claude.ai de fora: só este servidor sobe.
+MCP_CONFIG = json.dumps({"mcpServers": {"jarvis": {"command": MCP_JARVIS}}})
+
+# sem o servidor (JARVIS_MCP=0 no local.env, ou o arquivo sumiu): o jeito antigo, os scripts por Bash
+FERRAMENTAS_POR_BASH = """
+
+AS FERRAMENTAS CITADAS ACIMA NÃO EXISTEM NESTA SESSÃO. Faça o mesmo por estes comandos (Bash), e nenhum outro:
+  tarefa_criar    ~/.claude/bin/tarefa.sh [-p quem] [-d prazo] "texto" [hoje|amanha|AAAA-MM-DD] [ISSUE] [TAG]
+  tarefa_editar   ~/.claude/bin/editar-tarefa.py renomear|data|concluir|reabrir|issue|tag|prazo|apagar "<tarefa>" [valor]
+  tarefas_listar  ~/.claude/bin/editar-tarefa.py listar [busca]
+  abrir           ~/.claude/bin/acao.py abrir <app ou site>   (apelidos: ~/.claude/bin/acao.py apps)
+  abrir_url       ~/.claude/bin/acao.py url <https://...>
+  tocar           ~/.claude/bin/acao.py tocar "<busca>"  (+ " no youtube music" ou " no youtube")
+  midia           ~/.claude/bin/acao.py midia pausar|continuar|proxima|anterior|inicio   (agora: ~/.claude/bin/acao.py agora)
+  volume          ~/.claude/bin/acao.py volume [sistema] <nível>
+  lembrete        ~/.claude/bin/lembrar.py em 20m "texto" | as 15:30 "texto" | rotina "<OnCalendar>" [--comando] "texto" | listar | cancelar "trecho"
+  memoria         ~/.claude/bin/memoria.py guardar "fato" | esquecer "trecho" | listar
+  futebol         ~/.claude/bin/fontes.py futebol "<time>"
+  noticias        ~/.claude/bin/fontes.py noticias "<tema>"
+  gitlab_pendencias e agenda: leia ~/.claude/cache/gitlab.json e ~/.claude/cache/agenda.json"""
+
+
+def usar_mcp():
+    return config.get("JARVIS_MCP", "1") != "0" and os.access(MCP_JARVIS, os.X_OK)
+
+
+def regras_por_bash():
+    """As regras de antes do servidor MCP. As duas formas de cada caminho: o Claude costuma chamar
+    com "~/", e a regra casa pelo texto do comando."""
+    return [r for s in ("tarefa.sh", "acao.py", "editar-tarefa.py", "lembrar.py", "memoria.py", "fontes.py")
+            for r in (f"Bash({os.path.join(BIN, s)} *)", f"Bash(~/.claude/bin/{s} *)")]
+
+
 def comando_claude(sessao=False, pergunta=None, sistema_extra=""):
     """O `claude` do Jarvis, com as ferramentas liberadas. sessao=True: o do cérebro (cerebro.py),
     que fica aberto e recebe as perguntas em stream-json."""
-    tarefa = os.path.join(BIN, "tarefa.sh")
     cmd = ["claude", "-p", *([pergunta] if pergunta else []), "--model", MODELO]
     cmd += (["--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
              "--include-partial-messages"] if sessao
             else ["--output-format", "text"])
-    return cmd + ["--append-system-prompt", INSTRUCOES + sistema_extra, *SEM_PARTIDA,
+    if usar_mcp():
+        instrucoes, mcp, ferramentas = INSTRUCOES, ["--mcp-config", MCP_CONFIG], ["mcp__jarvis"]
+    else:
+        instrucoes, mcp, ferramentas = INSTRUCOES + FERRAMENTAS_POR_BASH, [], regras_por_bash()
+    return cmd + ["--append-system-prompt", instrucoes + sistema_extra, *SEM_PARTIDA, *mcp,
                   "--add-dir", os.path.expanduser("~/.claude/cache"),
-                  # as duas formas: o Claude costuma chamar com "~/", e a regra casa pelo texto do comando
-                  "--allowedTools", "Read", "Grep", "Glob", f"Bash({tarefa} *)", "Bash(~/.claude/bin/tarefa.sh *)",
-                  f"Bash({os.path.join(BIN, 'acao.py')} *)", "Bash(~/.claude/bin/acao.py *)",
-                  f"Bash({os.path.join(BIN, 'editar-tarefa.py')} *)", "Bash(~/.claude/bin/editar-tarefa.py *)",
-                  f"Bash({os.path.join(BIN, 'lembrar.py')} *)", "Bash(~/.claude/bin/lembrar.py *)",
-                  f"Bash({os.path.join(BIN, 'memoria.py')} *)", "Bash(~/.claude/bin/memoria.py *)",
-                  f"Bash({os.path.join(BIN, 'fontes.py')} *)", "Bash(~/.claude/bin/fontes.py *)",
+                  "--allowedTools", "Read", "Grep", "Glob", *ferramentas,
                   # busca na web liberada: "qual a previsão amanhã", "o que mudou no Node 24"
                   "WebSearch", "WebFetch",
                   # notas diárias: editar e criar SÓ dentro de 01 Diário (caminho absoluto: "//" na regra)
@@ -1025,7 +1045,7 @@ A saudação ("{saudacao}") JÁ FOI DITA: comece direto por uma frase de efeito 
 - FUTEBOL: se houver jogo ontem ou hoje, uma frase (placar ou horário); se "nada", não fale de futebol;
 - termine perguntando se ele quer ouvir alguma coisa, oferecendo as SUGESTÕES DE MÚSICA dos dados pelo nome
   (por exemplo: "Quer ouvir alguma coisa? Posso tocar Queen, Bruno e Marrone ou uma playlist de eletrônica.").
-  Se ele responder "sim" ou "a primeira", toque a sugestão com o acao.py; se disser outra, toque a outra.
+  Se ele responder "sim" ou "a primeira", toque a sugestão com a ferramenta tocar; se disser outra, toque a outra.
 No máximo umas 12 frases. Esta é a única resposta em que você pode passar de duas frases. Sem markdown, sem lista.
 NUNCA leia código de issue (MLH037732, BUG014871): diga só o assunto, curto. MR pelo número por extenso.
 
