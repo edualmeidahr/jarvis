@@ -184,13 +184,71 @@ def noticias(args):
 
 ONE_PY = os.path.expanduser("~/.claude/skills/sydle-one/one.py")
 ONE_HOST_PADRAO = "educacao-dev.sydle.one"
-ONE_LEITURAS = ["classes", "search", "get", "methods", "relations", "history", "perm", "layout", "drafts"]
+ONE_LEITURAS = ["classes", "search", "get", "methods", "relations", "history", "perm", "layout", "drafts",
+                "script"]
 ONE_SAIDA_MAX = 6000
+ONE_SCRIPT_MAX = 30000
+CLASSE_DAS_CLASSES = "000000000000000000000000"
+CLASSE_DAS_EXTENSOES = "000000000000000000000901"
 _ID = re.compile(r"^[0-9a-f]{24}$")
 _METODO = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,80}$")
 _HOST = re.compile(r"^[a-z0-9-]+\.sydle\.one$")
 _URL = re.compile(r"^https://[a-z0-9-]+\.sydle\.one/view/[0-9a-f]{24}(/[0-9a-f]{24})?(/[\w./?=&%-]*)?$")
 _CAMPOS = re.compile(r"^[\w.\[\]-]+(,[\w.\[\]-]+)*$")
+
+
+def _one_json(host, *argv):
+    """Roda uma leitura do `one` com --json e devolve (dados, erro)."""
+    try:
+        r = subprocess.run(["python3", ONE_PY, "--host", host, *argv, "--json"], capture_output=True, text=True,
+                           timeout=60, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None, "o ONE passou de 60 s."
+    try:
+        return json.loads(r.stdout), None
+    except ValueError:
+        return None, (r.stderr.strip() or r.stdout.strip() or "resposta vazia do ONE")[-800:]
+
+
+def one_script(host, classe, metodo):
+    """O código que roda quando o método é chamado: os scripts do método na classe, os interceptors
+    das extensões para ele (rodam antes) e, se for _ext..., o método de extensão."""
+    partes = []
+    cls, erro = _one_json(host, "get", CLASSE_DAS_CLASSES, classe, "--fields", "name,identifier,methods")
+    if erro:
+        return f"não consegui ler a classe: {erro}", True
+    nome_classe = cls.get("name") or cls.get("identifier") or classe
+    if isinstance(nome_classe, dict):
+        nome_classe = nome_classe.get("pt") or next(iter(nome_classe.values()), classe)
+    for m in cls.get("methods") or []:
+        if m.get("identifier") == metodo:
+            scripts = [s for s in m.get("scripts") or [] if s]
+            for i, s in enumerate(scripts):
+                partes.append(f"=== script {i + 1} de {len(scripts)} do {metodo} na classe {nome_classe}\n{s}")
+            if not scripts:
+                partes.append(f"=== o {metodo} da classe {nome_classe} não tem script próprio (comportamento padrão da plataforma)")
+    exts, erro = _one_json(host, "search", CLASSE_DAS_EXTENSOES, "--query",
+                           json.dumps({"term": {"class._id": classe}}), "--size", "50",
+                           "--fields", "name,interceptors,extensionMethods")
+    if erro:
+        partes.append(f"(não consegui ler as extensões da classe: {erro})")
+    for e in (exts or {}).get("hits") or []:
+        for it in e.get("interceptors") or []:
+            if it.get("method") == metodo:
+                corpo = "\n".join(s for s in it.get("script") or [] if s) or "(vazio)"
+                partes.append(f"=== interceptor do {metodo} (roda ANTES do script da classe, order "
+                              f"{it.get('order')}) na extensão \"{e.get('name')}\"\n{corpo}")
+        for m in e.get("extensionMethods") or []:
+            if m.get("identifier") == metodo:
+                corpo = "\n".join(s for s in m.get("scripts") or [] if s) or "(vazio)"
+                partes.append(f"=== método de extensão {metodo} na extensão \"{e.get('name')}\"\n{corpo}")
+    if not partes:
+        return (f"a classe {nome_classe} não tem método {metodo}, nem extensão com ele. "
+                f"Use comando=methods para ver os nomes certos."), True
+    texto = "\n\n".join(partes)
+    if len(texto) > ONE_SCRIPT_MAX:
+        texto = texto[:ONE_SCRIPT_MAX] + f"\n… (cortado em {ONE_SCRIPT_MAX} caracteres)"
+    return texto, False
 
 
 def one_consultar(args):
@@ -209,6 +267,13 @@ def one_consultar(args):
         return f"método inválido: {metodo}.", True
     if url and not _URL.match(url):
         return "url inválida: precisa ser a tela de um objeto, https://<org>.sydle.one/view/<classe>/<objeto>/...", True
+
+    if cmd == "script":
+        if not classe or not metodo:
+            return "script precisa de class_id e metodo (o identifier, ex.: _save).", True
+        if not os.path.isfile(ONE_PY):
+            return "a skill sydle-one não está instalada (~/.claude/skills/sydle-one).", True
+        return one_script(host, classe, metodo)
 
     argv = ["--host", host, cmd]
     if cmd == "classes":
@@ -356,13 +421,16 @@ FERRAMENTAS = [
                "'classes' com o nome acha o class_id; depois 'search' conta e lista objetos (o total vem na "
                "saída), 'methods' lista os métodos (com metodo= detalha um), 'perm' diz o que ele pode chamar, "
                "'relations' mostra as ligações de um objeto, 'history' as versões, 'get' lê um objeto, "
-               "'layout' a tela, 'drafts' os rascunhos. Nome de classe se repete entre pacotes: prefira a do "
+               "'layout' a tela, 'drafts' os rascunhos, 'script' traz o CÓDIGO de um método (class_id + "
+               "metodo): os scripts da classe e os interceptors de extensão, que rodam antes e também contam "
+               "na lógica. Nome de classe se repete entre pacotes: prefira a do "
                "pacote Educação e não a DESCONTINUADO; se ficar ambíguo, pergunte. Não grava nada.",
                {"comando": opcoes("o que consultar", ONE_LEITURAS),
                 "texto": texto("classes: nome ou pedaço do nome da classe"),
                 "class_id": texto("id da classe (24 hex), saído de 'classes'"),
                 "object_id": texto("id do objeto (24 hex), saído de 'search'"),
-                "metodo": texto("methods/layout: identifier do método a detalhar; perm: só esse método"),
+                "metodo": texto("script: identifier do método (ex.: _save); methods/layout: o método a "
+                                "detalhar; perm: só esse método"),
                 "url": texto("tela do objeto no ONE (https://<org>.sydle.one/view/...), no lugar dos ids"),
                 "query": texto("search: filtro Elasticsearch em JSON, ex.: {\"term\":{\"status\":\"open\"}}"),
                 "campos": texto("search/get: campos a mostrar, separados por vírgula, ex.: name,status"),
