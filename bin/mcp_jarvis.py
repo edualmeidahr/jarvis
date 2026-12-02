@@ -18,6 +18,7 @@ Registrar:
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -176,6 +177,89 @@ def noticias(args):
     return rodar("fontes.py", "noticias", args["tema"])
 
 
+# ---------------------------------------------------------------- SYDLE ONE (só leitura)
+# Usa o `one` da skill sydle-one. Só subcomandos de leitura, argumentos validados um a um e
+# nenhuma flag livre: pelo Jarvis não existe caminho para gravar no ONE (os hooks ficam desligados
+# no cérebro, então a trava do --confirm do Claude Code não valeria aqui). Gravar é só no Claude Code.
+
+ONE_PY = os.path.expanduser("~/.claude/skills/sydle-one/one.py")
+ONE_HOST_PADRAO = "educacao-dev.sydle.one"
+ONE_LEITURAS = ["classes", "search", "get", "methods", "relations", "history", "perm", "layout", "drafts"]
+ONE_SAIDA_MAX = 6000
+_ID = re.compile(r"^[0-9a-f]{24}$")
+_METODO = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,80}$")
+_HOST = re.compile(r"^[a-z0-9-]+\.sydle\.one$")
+_URL = re.compile(r"^https://[a-z0-9-]+\.sydle\.one/view/[0-9a-f]{24}(/[0-9a-f]{24})?(/[\w./?=&%-]*)?$")
+_CAMPOS = re.compile(r"^[\w.\[\]-]+(,[\w.\[\]-]+)*$")
+
+
+def one_consultar(args):
+    cmd = args["comando"]
+    if cmd not in ONE_LEITURAS:
+        return f"'{cmd}' não é leitura. Pelo Jarvis só dá para consultar: {', '.join(ONE_LEITURAS)}.", True
+    host = (args.get("host") or ONE_HOST_PADRAO).strip().lower()
+    if not _HOST.match(host):
+        return f"host inválido: {host} (esperado <org>.sydle.one).", True
+    classe, objeto = args.get("class_id"), args.get("object_id")
+    metodo, url = args.get("metodo"), args.get("url")
+    for nome, valor in (("class_id", classe), ("object_id", objeto)):
+        if valor and not _ID.match(valor):
+            return f"{nome} inválido: {valor} (24 caracteres hexadecimais).", True
+    if metodo and not _METODO.match(metodo):
+        return f"método inválido: {metodo}.", True
+    if url and not _URL.match(url):
+        return "url inválida: precisa ser a tela de um objeto, https://<org>.sydle.one/view/<classe>/<objeto>/...", True
+
+    argv = ["--host", host, cmd]
+    if cmd == "classes":
+        termo = (args.get("texto") or "").strip()
+        if not termo or termo.startswith("-"):
+            return "classes precisa de 'texto' (o nome ou pedaço do nome da classe).", True
+        argv.append(termo)
+    elif url:
+        argv += ["--url", url]
+    elif not classe:
+        return f"{cmd} precisa de class_id (ou url).", True
+    else:
+        argv.append(classe)
+        if cmd in ("methods", "layout") and metodo:
+            argv.append(metodo)
+        elif cmd in ("get", "relations", "history", "perm", "drafts") and objeto:
+            argv.append(objeto)
+        elif cmd == "get":
+            return "get precisa de object_id (ou url).", True
+    if cmd == "perm" and metodo:
+        argv += ["-m", metodo]
+    if cmd == "search" and args.get("query"):
+        try:
+            json.loads(args["query"])
+        except ValueError:
+            return "query precisa ser JSON (filtro do Elasticsearch).", True
+        argv += ["--query", args["query"]]
+    if cmd in ("search", "get") and args.get("campos"):
+        if not _CAMPOS.match(args["campos"]):
+            return "campos inválidos: lista separada por vírgula, ex.: name,status.", True
+        argv += ["--fields", args["campos"]]
+    if cmd in ("search", "classes"):
+        argv += ["--size", str(max(1, min(int(args.get("quantidade") or 10), 50)))]
+
+    if any(a.startswith("--confirm") or a == "--allow-sydle-write" for a in argv):  # cinto e suspensório
+        return "pelo Jarvis não se grava no ONE.", True
+    if not os.path.isfile(ONE_PY):
+        return "a skill sydle-one não está instalada (~/.claude/skills/sydle-one).", True
+    try:
+        r = subprocess.run(["python3", ONE_PY, *argv], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return "o ONE passou de 60 s e a consulta foi interrompida.", True
+    texto = "\n".join(p for p in (r.stdout.strip(), r.stderr.strip()) if p)
+    # o aviso de versão do ONE vem em toda chamada e só atrapalha a resposta falada
+    texto = re.sub(r"aviso: .*?revalida com o test_live\.py\.\n?", "", texto, flags=re.S).strip()
+    if len(texto) > ONE_SAIDA_MAX:
+        texto = texto[:ONE_SAIDA_MAX] + f"\n… (cortado em {ONE_SAIDA_MAX} caracteres)"
+    return texto or "sem saída.", r.returncode != 0
+
+
 # ---------------------------------------------------------------- catálogo
 
 def texto(desc):
@@ -267,12 +351,32 @@ FERRAMENTAS = [
                {"time": texto("time (padrão: o do local.env)")}, so_leitura=True, externa=True),
     ferramenta("noticias", noticias, "Manchetes das últimas 24 h sobre um tema (Google Notícias).",
                {"tema": texto("tema")}, ["tema"], so_leitura=True, externa=True),
+    ferramenta("one_consultar", one_consultar,
+               "Consulta o SYDLE ONE (padrão: educacao-dev) pela skill sydle-one, SÓ LEITURA. Fluxo comum: "
+               "'classes' com o nome acha o class_id; depois 'search' conta e lista objetos (o total vem na "
+               "saída), 'methods' lista os métodos (com metodo= detalha um), 'perm' diz o que ele pode chamar, "
+               "'relations' mostra as ligações de um objeto, 'history' as versões, 'get' lê um objeto, "
+               "'layout' a tela, 'drafts' os rascunhos. Nome de classe se repete entre pacotes: prefira a do "
+               "pacote Educação e não a DESCONTINUADO; se ficar ambíguo, pergunte. Não grava nada.",
+               {"comando": opcoes("o que consultar", ONE_LEITURAS),
+                "texto": texto("classes: nome ou pedaço do nome da classe"),
+                "class_id": texto("id da classe (24 hex), saído de 'classes'"),
+                "object_id": texto("id do objeto (24 hex), saído de 'search'"),
+                "metodo": texto("methods/layout: identifier do método a detalhar; perm: só esse método"),
+                "url": texto("tela do objeto no ONE (https://<org>.sydle.one/view/...), no lugar dos ids"),
+                "query": texto("search: filtro Elasticsearch em JSON, ex.: {\"term\":{\"status\":\"open\"}}"),
+                "campos": texto("search/get: campos a mostrar, separados por vírgula, ex.: name,status"),
+                "quantidade": {"type": "integer", "minimum": 1, "maximum": 50,
+                               "description": "search/classes: quantos itens listar (padrão 10)"},
+                "host": texto("outra org, ex.: sybox-dev.sydle.one (padrão educacao-dev.sydle.one)")},
+               ["comando"], so_leitura=True, externa=True),
 ]
 POR_NOME = {nome: funcao for nome, funcao, _ in FERRAMENTAS}
 
 INSTRUCOES = ("Ferramentas do Jarvis, o assistente pessoal do Eduardo: quadro de tarefas do vault Obsidian, "
-              "pendências do GitLab, agenda, lembretes, memória, música e volume do computador. Tarefas e lembretes "
-              "são dele: crie ou mude só quando ele pedir.")
+              "pendências do GitLab, agenda, lembretes, memória, música e volume do computador, e consulta "
+              "só de leitura ao SYDLE ONE (one_consultar). Tarefas e lembretes são dele: crie ou mude só "
+              "quando ele pedir.")
 
 
 # ---------------------------------------------------------------- protocolo (JSON-RPC por stdio)
