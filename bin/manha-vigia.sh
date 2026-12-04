@@ -37,7 +37,19 @@ if [ "${1:-}" = "--vpn" ]; then
   exit 0
 fi
 
-[ -e "$CACHE/manha-ok-$hoje" ] && exit 0
+if [ -e "$CACHE/manha-ok-$hoje" ]; then
+  # o dia já começou: de 10 em 10 min, com VPN, só o GitLab de novo. Thread que passou a esperar
+  # você vira aviso falado (gitlab-novidades.py), em vez de esperar o bom dia de amanhã
+  vigia="$CACHE/gitlab-vigia"
+  [ -n "$(find "$vigia" -mmin -10 2>/dev/null)" ] && exit 0
+  vpn_ligada || exit 0
+  exec 9>"$CACHE/manha.lock"
+  flock -n 9 || exit 0
+  touch "$vigia"
+  cp "$CACHE/gitlab.json" "$CACHE/gitlab-antes.json" 2>/dev/null || exit 0
+  python3 "$BIN/gitlab.py" && python3 "$BIN/gitlab-novidades.py" "$CACHE/gitlab-antes.json" "$CACHE/gitlab.json"
+  exit 0
+fi
 
 if [ -e "$tentou" ]; then
   vpn_ligada || exit 0

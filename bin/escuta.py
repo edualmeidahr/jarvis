@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import select
+import signal
 import struct
 import termios
 import threading
@@ -56,6 +57,7 @@ MAX_PEDIDO_S = 15.0
 CAUDA_DO_NOME_S = 1.5        # depois de acordar, a fala só conta como pedido depois do 1º silêncio
                              # (o fim do "Jarvis"); emendado sem pausa, conta depois deste tempo
 CONTINUACAO_S = 5.0
+CONTINUACAO_PERGUNTA_S = 10.0  # ele terminou perguntando: espera a resposta como gente (Google 8-10 s, Alexa+ ~8 s)
 FALA_MINIMA_CONTINUACAO_S = 0.5  # na continuação, menos voz que isso é ruído, não pedido
 FALA_MINIMA_CHAMADA_S = 0.2      # na chamada, "Não." e "Sim." são resposta: em 08/10 um "Não" de 0,4 s
                                  # foi jogado fora como ruído e o fechamento do dia desligou no meio
@@ -73,6 +75,14 @@ PEDIDOS = os.path.join(EST, "pedidos")  # os últimos áudios de pedido (RAM): p
 GUARDAR_PEDIDOS = 30
 INTERROMPER_S = 0.4          # você fala por isso enquanto ele fala: ele se cala e te ouve
 PREVIO_S = 1.0               # na interrupção pela voz, o áudio de antes de ela ser percebida entra no pedido
+# voz por cima da fala dele: ele PAUSA (SIGSTOP no pw-play), ouve até você parar (no máximo
+# DECIDIR_MAX_S) e transcreve. Backchannel ("uhum", "sei", "tá") ou ruído: continua de onde parou.
+# Outra coisa: aí sim se cala e te ouve. A NVIDIA e o LiveKit fazem assim; antes, um "uhum" cortava a resposta
+DECIDIR_SILENCIO_S = 0.3
+DECIDIR_MAX_S = 1.2
+BACKCHANNEL = {"uhum", "hum", "hm", "hmm", "humm", "aham", "ahan", "uhu", "sei", "ta", "ok", "okay", "certo",
+               "entendi", "beleza", "sim", "isso", "ah", "oh", "nossa", "legal", "show", "aha", "bom", "claro",
+               "uh", "huh", "mhm", "mm", "yeah", "yes", "ahh", "anham", "unhum", "aham"}
 
 # marcas trocadas com o jarvis.py e o falar.py
 JV = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "jarvis")
@@ -236,6 +246,15 @@ def parece_completa(texto):
     return not INCOMPLETA.search(t.rstrip(" .!?"))
 
 
+def eh_backchannel(texto):
+    """Fala curta de quem só está ouvindo ("Uhum.", "Tá, tá.", "Sei.") ou nada (tosse, ruído):
+    não é para ele parar. Até 3 palavras, todas da lista."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().lower()
+    palavras = re.sub(r"[^a-z ]+", " ", t).split()
+    return len(palavras) <= 3 and all(p in BACKCHANNEL for p in palavras)
+
+
 class Escuta:
     def __init__(self, teste=False):
         self.teste = teste
@@ -248,6 +267,7 @@ class Escuta:
         self.de_novo = 0                   # tentativa seguinte, quando a fala foi só o nome
         self.continuar = False             # respondeu falando: ouvir a continuação
         self.continuacoes = 0              # quantas emendadas sem "Ei Jarvis"
+        self.perguntou = False             # a última resposta terminou em pergunta
         self.sem_eco = False
         self.voz_seguida = 0               # blocos seguidos com voz enquanto o Jarvis fala
         self.na_chamada = False            # modo chamada: a escuta emenda um turno no outro
@@ -313,6 +333,33 @@ class Escuta:
             self.descartes = getattr(self, "descartes", 0) + 1
             if self.descartes in (1, 10, 100) or self.descartes % 1000 == 0:
                 log(f"microfones desalinhados ({(b - l) / (TAXA * 2):+.2f} s): alinhei ({self.descartes}ª vez)")
+
+    def decidir_interrupcao(self, mic, pid):
+        """Voz por cima da fala dele. Pausa a fala, ouve até você parar e decide pelo texto.
+        Devolve (interromper, blocos): blocos é tudo desde antes da sua voz, para virar o começo
+        do pedido. Sem o Parakeet não dá para decidir: interrompe, como antes."""
+        if not self.stt:
+            return True, list(self.recentes)
+        try:
+            os.kill(pid, signal.SIGSTOP)  # ele para no meio da palavra, como gente que ouve
+        except OSError:
+            return True, list(self.recentes)
+        blocos, silencio, inicio = list(self.recentes), 0.0, time.time()
+        while time.time() - inicio < DECIDIR_MAX_S and silencio < DECIDIR_SILENCIO_S:
+            bloco = self.ler(mic)
+            limpo = self.bloco_limpo if self.bloco_limpo is not None else bloco
+            self.recentes.append(limpo)
+            blocos.append(limpo)
+            silencio = 0.0 if self.vad.predict(limpo) > VAD_FALA else silencio + BLOCO / TAXA
+        texto = self.transcrever(np.concatenate(blocos))
+        if silencio >= DECIDIR_SILENCIO_S and eh_backchannel(texto):
+            log(f"voz por cima era só \"{texto}\": continuo falando")
+            try:
+                os.kill(pid, signal.SIGCONT)
+            except OSError:
+                pass
+            return False, blocos
+        return True, blocos
 
     def ouvir_pedido(self, mic, espera_s=ESPERA_FALA_S, continuacao=False, fala_minima_s=FALA_MINIMA_CONTINUACAO_S,
                      previo=None):
@@ -457,6 +504,10 @@ class Escuta:
                 elif (r.returncode == 0 and not interrompido and os.path.exists(CONTINUAR)
                       and os.path.getmtime(CONTINUAR) > inicio):
                     self.continuar = True  # respondeu falando: ouve a continuação
+                    try:
+                        self.perguntou = open(CONTINUAR).read().strip() == "pergunta"
+                    except OSError:
+                        self.perguntou = False
             finally:
                 try:
                     os.remove(wav)
@@ -471,7 +522,7 @@ class Escuta:
             self.ativos += 1
         threading.Thread(target=rodar, daemon=True).start()
 
-    def acordar(self, mic, tentativa=1, continuacao=False, chamada=False, previo=None):
+    def acordar(self, mic, tentativa=1, continuacao=False, chamada=False, previo=None, espera_s=None):
         """Ouve um pedido e entrega. False: ninguém falou.
         previo: interrompido pela sua voz, sem "Ei Jarvis". Você já está falando: a gravação começa
         com o áudio de antes (previo) e não pula o nome, que não foi dito. Antes, o começo da fala
@@ -499,7 +550,8 @@ class Escuta:
                                              fala_minima_s=FALA_MINIMA_CHAMADA_S, previo=previo)
         else:
             with acao.abaixar_musica(0.15):  # com a música alta, o VAD nunca ouve o silêncio do fim
-                amostras = self.ouvir_pedido(mic, CONTINUACAO_S if continuacao else ESPERA_FALA_S, continuacao)
+                amostras = self.ouvir_pedido(mic, espera_s or (CONTINUACAO_S if continuacao else ESPERA_FALA_S),
+                                             continuacao)
         estado.marcar("pensando" if amostras is not None else "parado")
         if amostras is None and chamada:
             return False
@@ -596,6 +648,10 @@ class Escuta:
                     voz = self.bloco_limpo is not None and self.vad.predict(self.bloco_limpo) > VAD_FALA
                     self.voz_seguida = self.voz_seguida + 1 if voz else 0
                     if self.voz_seguida * BLOCO / TAXA >= INTERROMPER_S:
+                        self.voz_seguida = 0
+                        interromper, previo_voz = self.decidir_interrupcao(mic, pid)
+                        if not interromper:
+                            continue  # era "uhum": ele já voltou a falar
                         nota, pela_voz = 1.0, True  # corta a fala e ouve, como no "Ei Jarvis"
                         log("interrompido pela sua voz (sem eco)")
                 else:
@@ -607,12 +663,13 @@ class Escuta:
                     open(INTERROMPIDO, "w").close()
                     try:
                         os.kill(pid, 15)
+                        os.kill(pid, signal.SIGCONT)  # pausado (decidir_interrupcao): o TERM só chega se continuar
                     except OSError:
                         pass
                     self.continuar, self.de_novo = False, 0
                     log(f"interrompido (nota {nota:.2f})")
                     # pela voz, o pedido já começou: vai junto o áudio de antes, e não há nome para pular
-                    self.acordar(mic, chamada=self.na_chamada, previo=list(self.recentes) if pela_voz else None)
+                    self.acordar(mic, chamada=self.na_chamada, previo=previo_voz if pela_voz else None)
                     self._zerar()
                     continue
                 if not self.ocupado() and (self.na_chamada or os.path.exists(CHAMADA)):
@@ -623,11 +680,14 @@ class Escuta:
                     e = acao.tocando()
                     if e and e["status"] == "Playing":
                         log("continuação pulada: tem música tocando")
-                    elif self.continuacoes >= MAX_CONTINUACOES:
+                    elif self.continuacoes >= MAX_CONTINUACOES and not self.perguntou:
                         log("continuação pulada: já foram duas seguidas")
                     else:
-                        self.continuacoes += 1
-                        self.acordar(mic, continuacao=True)
+                        # pergunta dele não gasta o limite: a conversa está aberta de propósito
+                        if not self.perguntou:
+                            self.continuacoes += 1
+                        self.acordar(mic, continuacao=True,
+                                     espera_s=CONTINUACAO_PERGUNTA_S if self.perguntou else None)
                         self._zerar()
                     continue
                 if self.de_novo and not self.ocupado():
