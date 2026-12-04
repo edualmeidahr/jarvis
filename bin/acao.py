@@ -441,6 +441,13 @@ def tocar(busca):
         if frase:
             return frase
         onde = PADRAO_TOCAR  # o Spotify não deu agora: o YouTube Music segue funcionando
+        ate = spotify.busca_bloqueada_ate()
+        if ate and onde not in ("youtube", "you tube"):
+            # diz por quê: em 04/12 ele foi para o YouTube Music sem explicar, e parecia defeito
+            quando = time.strftime("%H:%M", time.localtime(ate))
+            dia = "amanhã " if time.localtime(ate).tm_yday != time.localtime().tm_yday else ""
+            return (f"{tocar_music(busca)} Fui pelo YouTube Music: a busca do Spotify está bloqueada "
+                    f"por excesso de pedidos até {dia}às {quando}.")
     if onde not in ("youtube", "you tube"):
         return tocar_music(busca)
     try:
