@@ -203,7 +203,9 @@ def carregar_stt():
 # o Parakeet decide a língua sozinho, e em fala curta às vezes escorrega para o inglês (visto nos
 # pedidos reais de 08/10): "Tocar" → "To car", "Sim" → "See?", "Não, …" → "No, …"
 ESCORREGOES = [(re.compile(r"^(to ?car|tô cara?)\b", re.I), "Tocar"), (re.compile(r"^see\??\.?$", re.I), "Sim."),
-               (re.compile(r"^no(?=[,.!?]|$)", re.I), "Não")]
+               (re.compile(r"^no(?=[,.!?]|$)", re.I), "Não"),
+               # 04/12: "Tenho threads abertos?" virou "Tenho drags abertos." duas vezes
+               (re.compile(r"\bdrags\b", re.I), "threads")]
 
 
 def ajustar_texto(texto):

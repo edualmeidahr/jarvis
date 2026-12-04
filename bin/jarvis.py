@@ -986,7 +986,10 @@ def rodar_claude(cmd, demorou):
                            stdin=subprocess.DEVNULL, env={**os.environ, "CLAUDE_VAULT_RECALL": "0"})
     except subprocess.TimeoutExpired:
         return demorou
-    return (r.stdout or "").strip() if r.returncode == 0 else ""
+    if r.returncode == 0:
+        return (r.stdout or "").strip()
+    # o claude -p sai com erro e a mensagem em inglês ("Failed to authenticate…"): diga o que fazer
+    return cerebro.LOGIN_VENCIDO if cerebro.falta_login(f"{r.stdout}\n{r.stderr}") else ""
 
 
 def perguntar_ao_claude(pergunta, pagina=None):
@@ -1154,7 +1157,12 @@ def frases_do_claude(pedido, guardar, espera=None, **sessao):
 
     def rodar():
         try:
-            guardar(cerebro.perguntar(pedido() if callable(pedido) else pedido, ao_escrever=chegou, **sessao) or "")
+            texto = cerebro.perguntar(pedido() if callable(pedido) else pedido, ao_escrever=chegou, **sessao) or ""
+            if texto and not primeiro_pedaco:
+                # resposta que não veio em pedaços (o aviso de login vencido do cerebro.py): sem
+                # isto ficava muda, só o "Um momento." tocava
+                buf[0] = texto
+            guardar(texto)
         finally:
             if buf[0].strip():
                 fila.put(buf[0].strip())
@@ -1323,7 +1331,8 @@ def notificar(texto, resposta, continuar=True):
     música tocando transcrevia a letra como se fosse pedido ("AC/Wide Explosão")."""
     if interrompido():
         return
-    bolha.mostrar(bolha.aspas(texto, 60), resposta, fim=True)
+    # login vencido pede ação sua: a bolha aparece mesmo com as notificações só "importantes"
+    bolha.mostrar(bolha.aspas(texto, 60), resposta, fim=True, importante=resposta == cerebro.LOGIN_VENCIDO)
     registrar(reconhecer_pergunta(texto), resposta)
     if continuar:
         os.makedirs(JV, exist_ok=True)

@@ -18,6 +18,7 @@ Fora do ar, o jarvis.py volta a chamar o `claude -p` direto, como antes.
 import importlib.util
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -30,6 +31,14 @@ OCIOSA_S = 600
 MAX_TURNOS = 20
 LIMITE_S = 90
 LIMITE_FECHAMENTO_S = 240  # gravar diária, nota da issue e conhecimento são várias edições seguidas
+# o claude respondeu com erro de login ("Failed to authenticate… Run `claude auth login`"): o Jarvis
+# não tem como resolver sozinho, então diz o que fazer em vez de ficar mudo depois do "Um momento."
+ERRO_DE_LOGIN = re.compile(r"authenticat|auth login|setup-token|oauth|\blog ?in\b|\b401\b", re.I)
+LOGIN_VENCIDO = "O login do Claude venceu. Entre de novo com claude auth login no terminal e me chame."
+
+
+def falta_login(texto):
+    return bool(texto and ERRO_DE_LOGIN.search(texto))
 
 
 def log(msg):
@@ -39,7 +48,7 @@ def log(msg):
 class Sessao:
     def __init__(self, cmd, cwd, max_turnos=MAX_TURNOS, limite_s=LIMITE_S):
         self.cmd, self.cwd, self.max_turnos, self.limite_s = cmd, cwd, max_turnos, limite_s
-        self.proc, self.turnos, self.ultimo = None, 0, 0.0
+        self.proc, self.turnos, self.ultimo, self.erro = None, 0, 0.0, None
 
     def _abrir(self):
         self.fechar()
@@ -58,9 +67,11 @@ class Sessao:
                 self.proc.kill()
         self.proc = None
 
-    def perguntar(self, texto, ao_escrever=None):
+    def perguntar(self, texto, ao_escrever=None, tentativa=0):
         """A resposta inteira. ao_escrever(pedaço) recebe o texto conforme o Claude escreve:
-        quem fala pode começar pela primeira frase (o bom dia longo ganha uns 3 s)."""
+        quem fala pode começar pela primeira frase (o bom dia longo ganha uns 3 s).
+        None se não respondeu ou deu erro; o erro fica em self.erro."""
+        texto_pedido = texto
         velha = time.time() - self.ultimo > OCIOSA_S or self.turnos >= self.max_turnos
         if self.proc is None or self.proc.poll() is not None or velha:
             self._abrir()
@@ -104,7 +115,20 @@ class Sessao:
             self.proc.kill()
             self.proc = None
             return None
-        return resultado["texto"].strip()
+        texto = resultado["texto"].strip()
+        if resultado.get("erro"):
+            # o texto é a mensagem de erro do claude, não uma resposta. Em 04/12 o login venceu e
+            # o Jarvis devolvia "Failed to authenticate…" como resposta por 3 min. Uma sessão nova
+            # lê as credenciais de novo: se você já entrou de novo (claude auth login), ela funciona
+            log(f"erro do claude: {texto[:200]}")
+            self.proc.kill()
+            self.proc = None
+            self.erro = texto
+            if tentativa == 0 and not escreveu[0]:
+                return self.perguntar(texto_pedido, ao_escrever, tentativa=1)
+            return None
+        self.erro = None
+        return texto
 
 
 def carregar_jarvis():
@@ -163,6 +187,8 @@ def servir():
                     t = time.time()
                     texto = alvo.perguntar(pedido["texto"], repassar if pedido.get("fluxo") else None)
                     log(f"pergunta respondida em {time.time() - t:.1f}s")
+                    if texto is None and falta_login(alvo.erro):
+                        texto = LOGIN_VENCIDO
                 resposta = {"ok": texto is not None, "texto": texto or ""}
             except Exception as e:  # um pedido ruim não derruba o serviço
                 resposta = {"ok": False, "erro": str(e)}
