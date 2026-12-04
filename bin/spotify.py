@@ -357,16 +357,22 @@ def tocar_achado(achado):
         corpo = {"context_uri": achado["uri"]}
     elif fila:
         # o spotifyd guarda as recomendações da playlist "Jarvis" e não refaz quando o conteúdo dela
-        # muda (depois de "Lost" vinha a fila de "Highway to Hell"). Tocar a música solta por um
-        # instante faz ele esquecer o contexto; voltando para a playlist, ele busca recomendações novas
-        api("PUT", "/me/player/play", corpo={"uris": [achado["uri"]]}, params={"device_id": alvo})
-        time.sleep(0.6)
+        # muda (depois de "Lost" vinha a fila de "Highway to Hell"). Tocar a música em outro contexto
+        # por um instante faz ele esquecer; voltando para a playlist, ele busca recomendações novas.
+        # Era a música solta ({"uris": …}), mas desde 12/2026 o spotifyd recusa música sem contexto
+        # ("Restriction violated", log: "context is not available") e o pedido caía no YouTube Music.
+        # O álbum dela, a partir dela, serve igual
+        album = ((achado.get("faixa") or {}).get("album") or {}).get("uri")
+        if album:
+            api("PUT", "/me/player/play", corpo={"context_uri": album, "offset": {"uri": achado["uri"]}},
+                params={"device_id": alvo})
+            time.sleep(0.6)
         corpo = {"context_uri": fila}
     elif achado.get("faixa") and (contexto_e_faixa := contexto_da_musica(achado["faixa"])):
         contexto, a_partir_de = contexto_e_faixa
         corpo = {"context_uri": contexto} | ({"offset": {"uri": a_partir_de}} if a_partir_de else {})
     else:
-        corpo = {"uris": [achado["uri"]]}
+        corpo = {"uris": [achado["uri"]]}  # hoje o spotifyd recusa; aí o acao.py cai no YouTube Music
     api("PUT", "/me/player/play", corpo=corpo, params={"device_id": alvo})
 
 

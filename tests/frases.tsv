@@ -309,3 +309,17 @@ Jarvis, pula essa parte.	comando pular_assunto
 Jarvis, Próximo assunto.	comando pular_assunto
 Jarvis, Continua o bom dia.	comando retomar_bom_dia
 Jarvis, Pula essa.	acao midia proxima
+
+# --- Modo descoberta (04/12): sem base pergunta; com base monta a fila. "toca X" segue sendo tocar
+Jarvis, modo descoberta.	descoberta
+Jarvis, ativa o modo descoberta de rock dos anos 80.	descoberta rock dos anos 80
+Jarvis, quero conhecer músicas novas.	descoberta
+Jarvis, quero ouvir umas músicas diferentes.	descoberta
+Jarvis, toca músicas novas parecidas com Evidências.	descoberta evidencias
+Jarvis, me recomenda umas músicas diferentes de sertanejo raiz.	descoberta sertanejo raiz
+Jarvis, toca algo diferente.	descoberta
+Jarvis, descobrir músicas de MPB.	descoberta mpb
+Jarvis, me mostra bandas novas no estilo do Nirvana.	descoberta nirvana
+Jarvis, toca Evidências.	acao tocar evidencias
+Jarvis, toca músicas do Queen.	acao tocar musicas do queen
+Quero conhecer músicas novas.	ditado

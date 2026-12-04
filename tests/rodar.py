@@ -28,6 +28,7 @@ jarvis = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(jarvis)
 # o teste não pode depender do que aconteceu agora há pouco no uso real
 jarvis.INTERROMPIDO = os.path.join(AQUI, "nao-existe")
+jarvis.PERGUNTA_DESCOBERTA = os.path.join(AQUI, "nao-existe")  # sem pergunta do modo descoberta no ar
 
 
 def resumo(frase):
@@ -43,6 +44,8 @@ def resumo(frase):
         return f"fonte {valor[0]} {jarvis.normalizar(valor[1])}".strip()
     if tipo == "lembrete":
         return f"lembrete {valor[0]} {valor[1]}"
+    if tipo == "descoberta":  # o valor é quantas palavras do fim são a base
+        return f"descoberta {jarvis.normalizar(jarvis.cauda(frase, valor))}".strip()
     if tipo == "traduzir":
         return f"traduzir {valor or 'auto'}"
     if tipo in ("claude", "ditado", "memorizar", "esquecer", "encerrar"):

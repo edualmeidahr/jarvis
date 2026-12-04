@@ -161,6 +161,13 @@ def tocar(args):
     return rodar("acao.py", "tocar", args["busca"] + sufixo, limite=60)
 
 
+def descobrir_musicas(args):
+    texto, erro = rodar("descoberta.py", args["base"], limite=90)
+    # o descoberta.py loga o andamento com a hora na frente ("12:52:50 …"): só a frase final interessa
+    linhas = [l for l in texto.splitlines() if not re.match(r"^\d\d:\d\d:\d\d ", l)]
+    return "\n".join(linhas) or texto, erro
+
+
 def midia(args):
     return rodar("acao.py", "agora") if args["acao"] == "agora" else rodar("acao.py", "midia", args["acao"])
 
@@ -403,6 +410,12 @@ FERRAMENTAS = [
                {"busca": texto("o que tocar"),
                 "onde": opcoes("só quando ele pedir um serviço", ["padrao", "youtube_music", "youtube"])},
                ["busca"], externa=True),
+    ferramenta("descobrir_musicas", descobrir_musicas,
+               "Modo descoberta: monta e toca no Spotify uma fila de ~25 músicas que ele ouviu pouco ou nunca, "
+               "de muitos artistas, a partir de um gênero ou de uma música/artista. Use quando ele quer conhecer "
+               "música nova ou diferente; para uma música certa, use tocar. Leva de 10 a 40 s.",
+               {"base": texto("gênero, clima, música ou artista de partida, ex.: sertanejo raiz, Evidências")},
+               ["base"], externa=True),
     ferramenta("midia", midia, "Controla o que está tocando, ou diz o que está tocando (agora).",
                {"acao": opcoes("comando", ["pausar", "continuar", "proxima", "anterior", "inicio", "agora"])},
                ["acao"]),

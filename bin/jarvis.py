@@ -156,9 +156,12 @@ A lista de tarefas, o GitLab e a agenda de agora vêm no fim destas instruções
 responda por eles sem ler arquivo nem chamar ferramenta. Só busque (tarefas_listar, gitlab_pendencias, agenda)
 se precisar de algo que não está lá.
 
-Você só pode MEXER NO COMPUTADOR pelas ferramentas abrir, abrir_url, tocar, midia e volume (nenhum outro jeito).
+Você só pode MEXER NO COMPUTADOR pelas ferramentas abrir, abrir_url, tocar, descobrir_musicas, midia e volume
+(nenhum outro jeito).
 - tocar: música, artista ou playlist no Spotify (ou YouTube Music sem ele); onde=youtube_music só quando ele
   pedir o YouTube Music; onde=youtube para vídeo.
+- descobrir_musicas: quando ele quer CONHECER músicas novas ou diferentes (não uma música certa). Precisa de
+  uma base, gênero ou música; sem ela, pergunte qual antes de chamar.
 - abrir: app ou site pelo apelido (alvo=apps lista os apelidos). abrir_url: ex.: o link de um MR.
 - midia: pausar, continuar, proxima, anterior, inicio; agora diz o que está tocando.
 - volume: mais, menos, muito mais, muito menos, maximo, minimo, metade, mudo, 0-10 ou %; com o Spotify
@@ -523,6 +526,32 @@ FECHAR_DIA = re.compile(r"^((vamos )?(encerra|encerrar|encerre|fecha|fechar|fech
                         r"(dia|expediente)( de hoje)?|fechamento( do dia)?|acabei por hoje|fim do dia|"
                         r"faz o fechamento( do dia)?)$")
 
+# modo descoberta (descoberta.py): músicas que você ouviu pouco ou nunca, a partir de um gênero ou de
+# uma música. Sem a base ("modo descoberta"), ele pergunta, e a resposta vem na continuação
+_COISAS = r"(umas |algumas |uma |um )?(musicas?|sons?|coisas?|artistas?|bandas?)"
+_NOVAS = r"(novas?|novos?|diferentes?|que eu (nao conheco|nunca ouvi))"
+_PEDIR = r"(me )?(mostra|mostre|apresenta|apresente|sugere|sugira|recomenda|recomende|toca|toque|tocar|coloca|coloque|bota|bote|poe|ponha)"
+DESCOBRIR = re.compile(
+    rf"^(((ativa|ativar|liga|ligar|abre|abrir)( o)? |(entra|entrar) no )?modo descoberta|"
+    rf"(eu )?(quero|vamos|bora)( (ouvir|escutar|conhecer|descobrir))? {_COISAS} {_NOVAS}|"
+    rf"(quero |vamos |bora )?(conhecer|descobrir) {_COISAS}( {_NOVAS})?|"
+    rf"(ouvir|escutar) {_COISAS} {_NOVAS}|"  # o "quero" da frente sai antes, no sem_enchimento
+    rf"{_PEDIR} {_COISAS} {_NOVAS}( pra mim| para mim)?|"
+    rf"{_PEDIR} (algo|alguma coisa) {_NOVAS}( pra mim| para mim)?)"
+    r"( (de|do|da|dos|das|com|tipo|estilo|no estilo( de| do| da)?|na linha( de| do| da)?|parecid[ao]s? com|"
+    r"baseado em|baseadas? em|a partir de) (?P<base>.+))?$")
+# a resposta à pergunta "qual gênero ou música?": "pode ser rock", "algo tipo Evidências"
+RESPOSTA_DESCOBERTA = re.compile(
+    r"^((pode ser|ser|quero|eu quero|que tal|acho que|hum|bom|algo|alguma coisa|umas?|musicas?|tipo|de|do|da|"
+    r"no estilo( de| do| da)?|estilo|parecid[ao]s? com|baseado em|a partir de|o genero|genero|a musica|"
+    r"uma musica|musica|toca|toque|coloca|coloque)\s+)+")
+PERGUNTA_DESCOBERTA = os.path.join(JV, "descoberta-pergunta")  # perguntei o gênero: a próxima fala é a base
+PERGUNTA_DESCOBERTA_S = 120
+
+
+def esperando_base():
+    return time.time() - _mtime(PERGUNTA_DESCOBERTA) < PERGUNTA_DESCOBERTA_S
+
 
 def em_chamada():
     return os.path.exists(CHAMADA)
@@ -540,6 +569,15 @@ def reconhecer_assistente(resto, chamou):
     """As regras novas, antes das ações: (tipo, valor) ou None."""
     if chamou and FECHAR_DIA.match(resto):
         return "fechamento", resto
+    if chamou:
+        m = DESCOBRIR.match(resto)
+        if m:  # o valor é quantas palavras do fim são a base: o main tira do texto com acento
+            return "descoberta", len(m["base"].split()) if m["base"] else 0
+        if esperando_base() and resto and not ENCERRAR.match(resto):
+            som = reconhecer_acao(resto, chamou)
+            if not (som and som[0] in ("midia", "volume")):  # "pausa" no meio continua sendo pausa
+                base = RESPOSTA_DESCOBERTA.sub("", resto).strip() or resto
+                return "descoberta", len(base.split())
     if chamou and (LIGAR_CHAMADA.match(resto) or CITA_CHAMADA.search(resto) and not NAO_LIGA.search(resto)):
         return "chamada", "ligar"
     if em_chamada() and DESLIGAR_CHAMADA.match(resto):
@@ -1483,6 +1521,21 @@ def main():
         falar.tocar(fala)
         return 0
 
+    if tipo == "descoberta":
+        base = cauda(texto, valor) if valor else ""
+        if mostrar:
+            print(f"descoberta ← {base!r}" if base else "descoberta (pergunta o gênero ou a música)")
+            return 0
+        if not base:
+            os.makedirs(JV, exist_ok=True)
+            open(PERGUNTA_DESCOBERTA, "w").close()
+            fala = uma("Qual gênero, ou uma música para eu me basear?",
+                       "Me diga um gênero ou uma música de partida.")
+            notificar(texto, fala)  # a escuta ouve a resposta sem precisar do "Ei Jarvis"
+            falar.tocar(fala)
+            return 0
+        return descobrir_musicas(texto, base)
+
     if tipo == "fechamento":
         if mostrar:
             print(f"fechamento ({valor})")
@@ -1527,6 +1580,10 @@ def main():
         if mostrar:
             print(f"encerrar ({valor})")
             return 0
+        try:
+            os.remove(PERGUNTA_DESCOBERTA)  # "deixa pra lá" depois de perguntar o gênero
+        except OSError:
+            pass
         if valor in ("obrigado", "obrigada", "valeu", "brigado", "brigada") or "obrigad" in valor:
             fala = uma("Às ordens.", f"Disponha, {TRATAMENTO}.", "Sempre que precisar.", "Por nada.")
             bolha.mostrar(fala, "")
@@ -1709,6 +1766,30 @@ def main():
     except OSError:
         pass
     return responder_em_fluxo(texto, valor)
+
+
+def descobrir_musicas(texto, base):
+    """Modo descoberta: avisa que vai procurar, diz a abertura quando ela começa a tocar (a base, em
+    ~2 s; o Claude ainda monta a fila) e, no fim, quantas músicas novas entraram."""
+    try:
+        os.remove(PERGUNTA_DESCOBERTA)
+    except OSError:
+        pass
+    descoberta = _modulo("descoberta")  # só aqui: carrega o spotify.py, e os outros pedidos não precisam
+    falas = [threading.Thread(target=falar.tocar, args=(f"Procurando músicas novas a partir de {base}.",))]
+    falas[0].start()
+
+    def comecou(frase):  # chamado de outra thread, com a música já tocando: fala sem segurar a busca
+        falas.append(threading.Thread(target=falar.tocar, args=(frase,)))
+        falas[-1].start()
+
+    r = descoberta.descobrir(base, ao_comecar=comecou)
+    for f in falas:
+        f.join()
+    previa = "\n".join(f"♪ {t['musica']} — {t['artista']}" for t in r["fila"][:4])
+    notificar(texto, f"{r['fala']}\n{previa}".strip(), continuar=False)
+    falar.tocar(r["fala"])  # curta: "Pronto: depois desta, 25 músicas de 19 artistas…"
+    return 0
 
 
 MODO_CHAMADA = """MODO CHAMADA: vocês estão numa conversa por voz contínua, como numa ligação; ele fala
