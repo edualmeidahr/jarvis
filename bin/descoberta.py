@@ -39,8 +39,12 @@ VAULT = os.path.expanduser("~/Documentos/obsidian")
 CACHE = os.path.expanduser("~/.cache/jarvis")
 CONHECIDAS = os.path.join(CACHE, "spotify-conhecidas.json")  # o que você já ouve (vale 6 h)
 DESCOBERTAS = os.path.expanduser("~/.local/share/jarvis/descobertas.json")  # o que já foi sugerido
-CONHECIDAS_S = 6 * 3600
-PEDIR = 40          # sugestões pedidas ao Claude: ~40% se perdem na busca e no filtro
+CONHECIDAS_S = 24 * 3600
+PEDIR = 32          # sugestões pedidas ao Claude: umas se perdem no filtro
+# a busca do Spotify tem cota: em 04/12, com 3 buscas por sugestão e 8 em paralelo (mais os testes),
+# ela ficou bloqueada por 23 h. Agora é uma busca por sugestão, poucas por vez, com intervalo
+BUSCAS_JUNTAS = 3
+INTERVALO_BUSCA_S = 0.35
 TAMANHO = 25        # a fila (~1h30)
 MODELO = "sonnet"
 LIMITE_CLAUDE_S = 90  # medido em 04/12: ~10 s sem raciocínio e com --effort low (com ele, até 54 s)
@@ -70,10 +74,15 @@ def conhecidas():
             return c
     except (OSError, ValueError, KeyError):
         pass
-    # tudo em paralelo: um atrás do outro levava 13 s (as curtidas vêm de 50 em 50)
+    # em paralelo: um atrás do outro levava 13 s (as curtidas vêm de 50 em 50). Só as páginas de
+    # curtidas que existem: o total vem na primeira
+    try:
+        primeira = spotify.api("GET", "/me/tracks", params={"limit": 50, "offset": 0})
+    except spotify.SemSpotify:
+        primeira = {}
     pedidos = [("/me/player/recently-played", {"limit": 50})]
     pedidos += [("/me/top/tracks", {"limit": 50, "time_range": p}) for p in ("short_term", "medium_term", "long_term")]
-    pedidos += [("/me/tracks", {"limit": 50, "offset": o}) for o in range(0, 1000, 50)]
+    pedidos += [("/me/tracks", {"limit": 50, "offset": o}) for o in range(50, min(primeira.get("total") or 0, 1000), 50)]
 
     def pegar(pedido):
         try:
@@ -82,7 +91,8 @@ def conhecidas():
             return []
     with cf.ThreadPoolExecutor(8) as ex:
         # tocadas e curtidas vêm embrulhadas em {"track": …}; as mais ouvidas já são a faixa
-        faixas = [i["track"] if "track" in i else i for lote in ex.map(pegar, pedidos) for i in lote if i]
+        lotes = [primeira.get("items") or []] + list(ex.map(pegar, pedidos))
+        faixas = [i["track"] if "track" in i else i for lote in lotes for i in lote if i]
     ids, nomes, artistas = set(), set(), {}
     for t in faixas:
         if not t or not t.get("id"):
@@ -257,34 +267,41 @@ def sugerir(base, c, pistas_):
 
 # ---------------------------------------------------------------- o Spotify acha
 
+_vez = threading.Lock()
+_ultima_busca = [0.0]
+
+
+def _buscar_com_calma(busca):
+    """A busca do Spotify com intervalo entre uma e outra (ver BUSCAS_JUNTAS)."""
+    with _vez:
+        espera = _ultima_busca[0] + INTERVALO_BUSCA_S - time.time()
+        if espera > 0:
+            time.sleep(espera)
+        _ultima_busca[0] = time.time()
+    return spotify.buscar(busca, ["track"]).get("tracks", {}).get("items") or []
+
+
 def achar(musica, artista):
-    """A faixa no Spotify, ou None se a busca não trouxer a mesma música do mesmo artista."""
-    for busca in (f'track:"{musica}" artist:"{artista}"', f"{musica} {artista}"):
-        try:
-            itens = spotify.buscar(busca, ["track"]).get("tracks", {}).get("items") or []
-        except spotify.SemSpotify:
-            return None
-        bons = []
-        for t in itens:
-            if not t:
-                continue
-            nomes = [a["name"] for a in t.get("artists") or []]
-            nota_a = max((spotify.parecido(artista, n) for n in nomes), default=0)
-            nota_m = spotify.parecido(re.sub(r"\s*[\(\[-].*$", "", t["name"]), musica)
-            if nota_a >= 0.75 and nota_m >= 0.7:
-                # a gravação de estúdio antes da ao vivo, se as duas aparecerem
-                ao_vivo = 0.3 if re.search(r"ao vivo|\blive\b|ac[uú]stic|remix", t["name"], re.I) else 0
-                bons.append((nota_m + nota_a - ao_vivo, t))
-        if bons:
-            return _faixa(max(bons, key=lambda b: b[0])[1])
-    # a música não existe com esse artista: o Claude erra autoria em cena que conhece pouco ("Ouro de
-    # Tolo — Pena Branca & Xavantinho", em 04/12 perdia metade do sertanejo raiz). O artista costuma
-    # ser da cena certa, então vale outra música dele, sorteada
+    """A faixa no Spotify, ou None. Uma busca só ("música artista"): ela traz a música, se existe,
+    e outras do artista, que servem quando não existe."""
     try:
-        itens = spotify.buscar(f'artist:"{artista}"', ["track"]).get("tracks", {}).get("items") or []
+        itens = [t for t in _buscar_com_calma(f"{musica} {artista}") if t and t.get("artists")]
     except spotify.SemSpotify:
         return None
-    dele = [t for t in itens if t and t.get("artists") and spotify.parecido(artista, t["artists"][0]["name"]) >= 0.85
+    bons = []
+    for t in itens:
+        nota_a = max((spotify.parecido(artista, a["name"]) for a in t["artists"]), default=0)
+        nota_m = spotify.parecido(re.sub(r"\s*[\(\[-].*$", "", t["name"]), musica)
+        if nota_a >= 0.75 and nota_m >= 0.7:
+            # a gravação de estúdio antes da ao vivo, se as duas aparecerem
+            ao_vivo = 0.3 if re.search(r"ao vivo|\blive\b|ac[uú]stic|remix", t["name"], re.I) else 0
+            bons.append((nota_m + nota_a - ao_vivo, t))
+    if bons:
+        return _faixa(max(bons, key=lambda b: b[0])[1])
+    # a música não existe com esse artista: o Claude erra autoria em cena que conhece pouco ("Ouro de
+    # Tolo — Pena Branca & Xavantinho", em 04/12 perdia metade do sertanejo raiz). O artista costuma
+    # ser da cena certa, então vale outra música dele, das que a mesma busca trouxe
+    dele = [t for t in itens if spotify.parecido(artista, t["artists"][0]["name"]) >= 0.85
             and not re.search(r"ao vivo|\blive\b|remix", t["name"], re.I)]
     return _faixa(random.choice(dele), trocada=True) if dele else None
 
@@ -341,7 +358,7 @@ def montar(base, c, pistas_):
             fila.append(t)
 
     sugeridas = 0
-    with cf.ThreadPoolExecutor(8) as ex:
+    with cf.ThreadPoolExecutor(BUSCAS_JUNTAS) as ex:
         for sug in sugerir(base, c, pistas_):
             sugeridas += 1
             ex.submit(achar, *sug).add_done_callback(chegou)
@@ -409,6 +426,11 @@ def descobrir(base, so_sugerir=False, ao_comecar=None):
     base = base.strip(" .,!?")
     if not spotify.ligado():
         return {"ok": False, "fala": "O modo descoberta precisa do Spotify, e ele não está configurado.", "fila": []}
+    ate = spotify.busca_bloqueada_ate()
+    if ate:
+        dia = "amanhã " if time.localtime(ate).tm_yday != time.localtime().tm_yday else ""
+        return {"ok": False, "fila": [], "fala": "A busca do Spotify está bloqueada por excesso de pedidos até "
+                f"{dia}às {time.strftime('%H:%M', time.localtime(ate))}. O modo descoberta volta depois disso."}
     try:
         c, texto, abre = preparar(base)
     except (spotify.SemSpotify, OSError) as e:

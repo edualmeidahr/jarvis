@@ -48,6 +48,9 @@ ESCOPOS = ("user-read-playback-state user-modify-playback-state user-read-curren
            "playlist-read-private playlist-read-collaborative user-library-read user-top-read "
            "user-read-recently-played playlist-modify-private")
 REDE_S = 8
+# a busca do Spotify bloqueada por excesso de pedidos (429 com Retry-After longo): até quando.
+# Em 04/12 o modo descoberta (centenas de buscas num dia) rendeu 23 h de bloqueio, só na /search
+BLOQUEIO = os.path.expanduser("~/.cache/jarvis/spotify-busca-bloqueada.json")
 
 _spec = importlib.util.spec_from_file_location("config", os.path.join(BIN, "config.py"))
 config = importlib.util.module_from_spec(_spec)
@@ -196,6 +199,17 @@ def api(metodo, caminho, corpo=None, params=None, _de_novo=True):
         if e.code == 401 and _de_novo:  # token vencido antes da hora: renova uma vez
             token(renovar=True)
             return api(metodo, caminho, corpo, params, _de_novo=False)
+        if e.code == 429:
+            try:
+                espera = int(e.headers.get("Retry-After") or 1)
+            except ValueError:
+                espera = 1
+            if espera <= 5 and _de_novo:  # passou do limite por um instante: espera e tenta de novo
+                time.sleep(espera)
+                return api(metodo, caminho, corpo, params, _de_novo=False)
+            if caminho.startswith("/search") and espera > 60:
+                os.makedirs(os.path.dirname(BLOQUEIO), exist_ok=True)
+                json.dump({"ate": time.time() + espera}, open(BLOQUEIO, "w"))
         try:
             msg = json.load(e).get("error", {}).get("message", "")
         except (ValueError, AttributeError):
@@ -248,7 +262,19 @@ def playlists():
     return saida
 
 
+def busca_bloqueada_ate():
+    """O horário (epoch) em que a busca volta, se ela está bloqueada por excesso de pedidos; senão None."""
+    try:
+        ate = json.load(open(BLOQUEIO))["ate"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return ate if ate > time.time() else None
+
+
 def buscar(busca, tipos):
+    # bloqueada: nem tenta. Cada pedido a mais durante o bloqueio pode esticar o castigo
+    if busca_bloqueada_ate():
+        raise SemSpotify("429 busca bloqueada")
     # limite 10: é o máximo que apps em modo de desenvolvimento podem pedir na busca
     return api("GET", "/search", params={"q": busca, "type": ",".join(tipos), "limit": 10})
 
