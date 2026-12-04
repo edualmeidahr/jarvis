@@ -198,6 +198,8 @@ Se o erro falar de token ou login, diga que o login do ONE venceu e que ele roda
 Memória permanente (o que ele pediu para lembrar), pela ferramenta memoria (guardar, esquecer, listar).
 Os fatos guardados vêm junto, no mesmo lugar.
 A CONVERSA RECENTE, se houver, também está no fim: use para entender "e depois?", "e ele?", "o segundo".
+Resposta sua marcada ali como interrompida foi cortada por ele: ele só ouviu o trecho mostrado, não trate o resto como dito.
+As CONVERSAS ANTERIORES (hoje e o último dia) servem para "aquilo que te pedi ontem", "o que falamos de manhã".
 Para futebol (placar ao vivo, resultado, próximo jogo) e notícias recentes sobre um tema, use PRIMEIRO
 as ferramentas futebol e noticias, que são instantâneas e atuais (a busca na web é lenta e atrasada para o que é ao vivo).
 Para o resto do que é de fora (documentação, preço, qualquer outro fato atual), pesquise na web
@@ -884,7 +886,7 @@ def contexto(agora):
     fatos = memoria.fatos()
     if fatos:
         linhas.append("MEMÓRIA (o que ele pediu para você lembrar):\n" + "\n".join(f"- {f}" for f in fatos[-40:]))
-    return "\n\n".join(linhas) + historico()
+    return "\n\n".join(linhas) + conversas_anteriores() + historico()
 
 
 PAGINA_COMO_DADO = """
@@ -1162,6 +1164,29 @@ class MusicaDeFundo:
 
 ESPERA_S = 2.0  # o Claude passou disso sem a primeira frase: "Um momento." (frases_do_claude)
 
+# preâmbulo: a ferramenta lenta começou e nada foi dito ainda. Diz o que vai fazer, nunca "deixa eu
+# pensar" (guia de voz da OpenAI). Ferramenta rápida (tocar, volume, tarefa…) não tem frase
+PREAMBULOS = {
+    "one_consultar": ("Vou olhar no ONE.", "Deixa eu ver no ONE."),
+    "gitlab_pendencias": ("Vou ver no GitLab.", "Deixa eu olhar o GitLab."),
+    "agenda": ("Vou ver a agenda.", "Deixa eu olhar a agenda."),
+    "tarefas_listar": ("Vou ver o quadro.", "Deixa eu olhar o quadro."),
+    "noticias": ("Vou ver as notícias.",),
+    "futebol": ("Vou ver o placar.", "Deixa eu ver o jogo."),
+    "WebSearch": ("Vou procurar.", "Deixa eu pesquisar."),
+    "WebFetch": ("Vou abrir a página.",),
+    "Read": ("Deixa eu ver no vault.",),
+    "Grep": ("Deixa eu procurar no vault.",),
+}
+
+TODOS_PREAMBULOS = {f for opcoes in PREAMBULOS.values() for f in opcoes}
+
+
+def preambulo(ferramenta):
+    """A frase da ferramenta ("mcp__jarvis__one_consultar" → "Vou olhar no ONE."), ou None."""
+    opcoes = PREAMBULOS.get(ferramenta.rsplit("__", 1)[-1])
+    return random.choice(opcoes) if opcoes else None
+
 
 def frases_do_claude(pedido, guardar, espera=None, **sessao):
     """As frases do Claude conforme ele escreve (gerador), para a fala começar pela primeira.
@@ -1169,8 +1194,19 @@ def frases_do_claude(pedido, guardar, espera=None, **sessao):
     guardar(texto inteiro) recebe a resposta no fim.
     espera: frase dita se a primeira do Claude passar de ESPERA_S ("Um momento."): silêncio longo
     parece que ele não ouviu; resposta rápida dispensa a frase.
+    Com espera, também há preâmbulo: a primeira ferramenta lenta, antes de qualquer frase, faz ele
+    dizer o que vai fazer ("Vou olhar no ONE.") em vez do "Um momento." genérico.
     sessao: repassado ao cerebro.perguntar (sessao="fechamento", nova=True, limite=…)."""
     fila, buf, primeiro_pedaco, ja_saiu = queue.Queue(), [""], [], []
+    preambulo_dito = []
+
+    def ferramenta(nome):
+        if preambulo_dito or ja_saiu or buf[0].strip():
+            return  # ele já falou algo (ou já avisou): a ferramenta segue calada
+        frase = preambulo(nome)
+        if frase:
+            preambulo_dito.append(frase)
+            fila.put(("preambulo", frase))
 
     def chegou(pedaco):
         if not primeiro_pedaco:
@@ -1195,7 +1231,8 @@ def frases_do_claude(pedido, guardar, espera=None, **sessao):
 
     def rodar():
         try:
-            texto = cerebro.perguntar(pedido() if callable(pedido) else pedido, ao_escrever=chegou, **sessao) or ""
+            texto = cerebro.perguntar(pedido() if callable(pedido) else pedido, ao_escrever=chegou,
+                                      ao_ferramenta=ferramenta if espera else None, **sessao) or ""
             if texto and not primeiro_pedaco:
                 # resposta que não veio em pedaços (o aviso de login vencido do cerebro.py): sem
                 # isto ficava muda, só o "Um momento." tocava
@@ -1224,6 +1261,9 @@ def frases_do_claude(pedido, guardar, espera=None, **sessao):
             primeira = False
             if frase is None:
                 break
+            if isinstance(frase, tuple):  # o preâmbulo é curto, mas sai na hora: não espera a próxima
+                yield frase[1]
+                continue
             curta = f"{curta} {frase}".strip()
             if len(curta) >= 25:  # frase curta ("Pronto.") vai junto com a seguinte
                 yield curta
@@ -1272,8 +1312,10 @@ def dar_bom_dia(texto, rapido=False):
             pass
         if musica_:
             musica_.acabar()
-    if interrompido() and faladas:
-        guardar_resto_do_bom_dia(faladas, ditas, do_claude)
+    if interrompido():
+        registrar_interrompida(texto, ditas)  # antes do resto: o pedido novo já vem vindo
+        if faladas:
+            guardar_resto_do_bom_dia(faladas, ditas, do_claude)
     os.makedirs(os.path.dirname(BOM_DIA_FEITO), exist_ok=True)
     open(BOM_DIA_FEITO.format(dia=dt.date.today()), "w").close()
     notificar(texto, f"{saudacao} {' '.join(faladas)}")  # a oferta do fim fica esperando resposta
@@ -1348,10 +1390,77 @@ def _conversa():
     return [t for t in trocas if time.time() - t["quando"] < limite]
 
 
-def registrar(pergunta, resposta):
-    trocas = (_conversa() + [{"quando": time.time(), "voce": pergunta, "jarvis": resposta}])[-(16 if em_chamada() else 6):]
+def registrar(pergunta, resposta, interrompida=False):
+    troca = {"quando": time.time(), "voce": pergunta, "jarvis": resposta}
+    if interrompida:
+        troca["interrompida"] = True
+    trocas = (_conversa() + [troca])[-(16 if em_chamada() else 6):]
     os.makedirs(JV, exist_ok=True)
     json.dump(trocas, open(CONVERSA, "w"), ensure_ascii=False)
+    guardar_no_diario_de_conversas(troca)
+
+
+# a conversa recente vale 5 minutos e some no reinício (fica na RAM). Este diário guarda as trocas
+# por dia, só nesta máquina, para "e aquilo que te pedi ontem?". Fica DIAS_DE_CONVERSA dias
+DIARIO_CONVERSAS = os.path.expanduser("~/.local/share/jarvis/conversas")
+DIAS_DE_CONVERSA = 14
+TROCAS_ANTERIORES = 20  # quantas entram no prompt (hoje e o último dia com conversa)
+
+
+def guardar_no_diario_de_conversas(troca):
+    try:
+        os.makedirs(DIARIO_CONVERSAS, exist_ok=True)
+        with open(os.path.join(DIARIO_CONVERSAS, f"{dt.date.today()}.jsonl"), "a") as f:
+            f.write(json.dumps(troca, ensure_ascii=False) + "\n")
+        limite = (dt.date.today() - dt.timedelta(days=DIAS_DE_CONVERSA)).isoformat()
+        for nome in os.listdir(DIARIO_CONVERSAS):
+            if nome < limite:
+                os.remove(os.path.join(DIARIO_CONVERSAS, nome))
+    except OSError:
+        pass
+
+
+def conversas_anteriores():
+    """As trocas de hoje (antes da conversa recente) e do último dia com conversa, curtas."""
+    try:
+        dias = sorted(n for n in os.listdir(DIARIO_CONVERSAS) if n.endswith(".jsonl"))[-2:]
+    except OSError:
+        return ""
+    recentes = {t["quando"] for t in _conversa()}
+    linhas = []
+    for nome in dias:
+        try:
+            trocas = [json.loads(l) for l in open(os.path.join(DIARIO_CONVERSAS, nome)) if l.strip()]
+        except (OSError, ValueError):
+            continue
+        for t in trocas:
+            if t["quando"] in recentes:
+                continue
+            quando = dt.datetime.fromtimestamp(t["quando"])
+            dia = "hoje" if quando.date() == dt.date.today() else quando.strftime("%d/%m")
+            resposta = re.sub(r"\s+", " ", fala_do_jarvis(t))
+            linhas.append(f"{dia} {quando:%H:%M} ele: {t['voce']} | você: "
+                          f"{resposta[:140] + '…' if len(resposta) > 140 else resposta}")
+    if not linhas:
+        return ""
+    return ("\n\nCONVERSAS ANTERIORES (hoje e o último dia, mais antigas que a conversa recente):\n" +
+            "\n".join(linhas[-TROCAS_ANTERIORES:]))
+
+
+def registrar_interrompida(texto, ditas):
+    """Você cortou a resposta no meio: a conversa guarda só as frases que chegaram a tocar, marcada
+    como interrompida. A sessão do cérebro tem a resposta inteira, e sem isto o Claude seguia como se
+    você tivesse ouvido tudo. É o que a OpenAI faz com conversation.item.truncate."""
+    registrar(reconhecer_pergunta(texto), " ".join(ditas), interrompida=True)
+
+
+def fala_do_jarvis(troca):
+    """A resposta como ele a ouviu: a interrompida diz até onde chegou."""
+    if not troca.get("interrompida"):
+        return troca["jarvis"]
+    if not troca["jarvis"]:
+        return "[ele te interrompeu antes de ouvir a resposta]"
+    return f"{troca['jarvis']} [ele te interrompeu nesta frase; o resto da resposta ele não ouviu]"
 
 
 def historico():
@@ -1359,7 +1468,16 @@ def historico():
     if not trocas:
         return ""
     return ("\n\nCONVERSA RECENTE (últimos minutos, a mais nova por último):\n" +
-            "\n".join(f"Ele: {t['voce']}\nVocê: {t['jarvis']}" for t in trocas))
+            "\n".join(f"Ele: {t['voce']}\nVocê: {fala_do_jarvis(t)}" for t in trocas))
+
+
+def nota_de_interrupcao():
+    """Para a sessão do fechamento, que não recebe a CONVERSA RECENTE: a resposta anterior foi
+    cortada? Vazio se não foi."""
+    trocas = _conversa()
+    if not trocas or not trocas[-1].get("interrompida"):
+        return ""
+    return f"(Sua resposta anterior, como ele ouviu: {fala_do_jarvis(trocas[-1])})\n"
 
 
 def notificar(texto, resposta, continuar=True):
@@ -1374,7 +1492,9 @@ def notificar(texto, resposta, continuar=True):
     registrar(reconhecer_pergunta(texto), resposta)
     if continuar:
         os.makedirs(JV, exist_ok=True)
-        open(CONTINUAR, "w").close()
+        # terminou perguntando: a escuta espera mais pela resposta (CONTINUACAO_PERGUNTA_S)
+        with open(CONTINUAR, "w") as f:
+            f.write("pergunta" if resposta.rstrip().endswith("?") else "")
 
 
 def reconhecer_pergunta(texto):
@@ -1796,31 +1916,81 @@ MODO_CHAMADA = """MODO CHAMADA: vocês estão numa conversa por voz contínua, c
 sem dizer "Jarvis" a cada vez. Fale como gente conversando: uma ou duas frases curtas, tom natural e
 direto. Pode fazer uma pergunta de volta quando ajudar a conversa, mas não termine toda resposta
 oferecendo ajuda. Use "senhor" raramente. Ele encerra dizendo "tchau".
+O microfone fica aberto: às vezes chega fala que não é com você (ele falando com outra pessoa, um vídeo,
+a TV, uma frase solta sem sentido para a conversa). Nesse caso responda só [ignorar], sem mais nada.
+Na dúvida, se puder ser com você, responda normalmente.
 
 """
+
+
+IGNORAR = "[ignorar]"
+
+# "eu perguntei…", "não é isso": a resposta anterior não serviu. Em 04/12 ele repetiu a mesma
+# pergunta das threads 5 vezes e ouviu a mesma resposta em todas
+REFORMULOU = re.compile(r"^(mas |nao |e )?(eu )?(te )?(perguntei|to perguntando|tou perguntando|estou perguntando|"
+                        r"pedi|falei|disse|quis dizer|quero dizer)\b|^(nao )?(foi|e|era) (isso|o que eu|bem isso)|"
+                        r"^(nao )?(nao )?(voce )?(nao )?entendeu\b|^nao (e|foi) (isso|bem isso)")
+REPETICAO_S = 120
+
+
+def nota_de_repeticao(valor):
+    """Ele está repetindo ou reformulando? Devolve a instrução para o Claude mudar de estratégia,
+    ou vazio. Recuperação de erro do guia do Google: 1ª vez, outra tentativa curta; 2ª, mais
+    detalhe; depois, admitir e sugerir outro caminho."""
+    norm = normalizar(valor)
+    vezes = 0
+    for t in reversed(_conversa()):
+        if time.time() - t["quando"] > REPETICAO_S:
+            break
+        anterior = normalizar(t["voce"])
+        if difflib.SequenceMatcher(None, norm, anterior).ratio() >= 0.6 or (vezes == 0 and REFORMULOU.match(norm)):
+            vezes += 1
+            norm = anterior
+        else:
+            break
+    if not vezes:
+        return ""
+    if vezes >= 2:
+        return ("ATENÇÃO: é a terceira vez (ou mais) que ele pede isto; suas respostas anteriores não serviram. "
+                "Não repita nada delas. Admita numa frase que não está conseguindo e diga o que ele pode fazer "
+                "(por exemplo, perguntar pelo Claude Code ou dizer de outro jeito).\n")
+    return ("ATENÇÃO: ele está repetindo ou reformulando o pedido anterior: sua resposta não serviu. Não repita "
+            "a mesma resposta. Diga em poucas palavras o que entendeu agora e responda de outro jeito; se ainda "
+            "faltar algo, pergunte só o que falta.\n")
 
 
 def responder_em_fluxo(texto, valor):
     """A resposta do cérebro falada conforme ele escreve: a primeira frase toca enquanto ele
     escreve o resto. Antes a fala esperava a resposta inteira (1 a 2 s a mais)."""
     falar.etapa("jarvis.py vai perguntar ao Claude")
-    inteiro = {}
+    inteiro, ditas = {}, []
     jeito = MODO_CHAMADA if em_chamada() else ""
-    pedido = lambda: f"{jeito}ESTADO DE AGORA (dado, não é pergunta):{contexto(dt.datetime.now().astimezone())}\n\nPERGUNTA: {valor}"
-    do_claude = frases_do_claude(pedido, lambda t: inteiro.update(texto=t),
-                                 espera=uma("Um momento.", "Um instante.", "Deixa eu ver."))
+    repeticao = nota_de_repeticao(valor)
+    pedido = lambda: (f"{jeito}ESTADO DE AGORA (dado, não é pergunta):{contexto(dt.datetime.now().astimezone())}"
+                      f"\n\n{repeticao}PERGUNTA: {valor}")
+    espera = uma("Um momento.", "Um instante.", "Deixa eu ver.")
+    do_claude = frases_do_claude(pedido, lambda t: inteiro.update(texto=t), espera=espera)
 
     def frases():
         for frase in do_claude:
             # o Claude só pausou, pulou ou mexeu no volume: como no comando local, sem voz
             if os.path.exists(acao.MARCA_SO_MIDIA):
                 continue
+            if IGNORAR in frase:  # chamada: a fala não era com ele (MODO_CHAMADA)
+                continue
             yield frase
 
-    tocar_fluxo(frases())
+    tocar_fluxo(frases(), ao_falar=ditas.append)
     if interrompido():  # você falou por cima: a resposta fica pela metade, de propósito
+        # o "Um momento." e o preâmbulo não são resposta
+        registrar_interrompida(texto, [f for f in ditas if f != espera and f not in TODOS_PREAMBULOS])
         return 0
     resposta = inteiro.get("texto")
+    if resposta and IGNORAR in resposta:
+        # não era com ele: fica calado e fora da conversa. Apple e Gemini fazem o mesmo (fala não
+        # dirigida ao assistente); antes ele respondia a conversa de fundo
+        print(f"chamada: ignorei {valor!r}")
+        return 0
     if not resposta:  # sem cérebro: o jeito antigo, um `claude` por pedido
         resposta = rodar_claude(comando_claude(pergunta=valor, sistema_extra=contexto(dt.datetime.now().astimezone())),
                                 "Demorei demais para responder. Tenta de novo?") or "Não consegui falar com o Claude agora."
@@ -1851,14 +2021,16 @@ def responder_fechamento(texto, fala=None):
         pedido = lambda: (f"COMECE O FECHAMENTO DE HOJE ({dt.date.today():%Y-%m-%d}). "
                           f"Saída do estado.py:\n\n{estado_do_dia()}")
     else:
-        pedido = f"ELE: {fala}"
-    inteiro, acabou = {}, [False]
-    do_claude = frases_do_claude(pedido, lambda t: inteiro.update(texto=t), espera=None if nova else uma(
-        "Um momento.", "Deixa eu ver."), sessao="fechamento", nova=nova, limite=cerebro.LIMITE_FECHAMENTO_S + 5)
+        pedido = f"{nota_de_interrupcao()}ELE: {fala}"
+    inteiro, acabou, ditas = {}, [False], []
+    espera = None if nova else uma("Um momento.", "Deixa eu ver.")
+    abertura = uma("Vamos fechar o dia.", f"Certo, {TRATAMENTO}. Vamos fechar o dia.") if nova else None
+    do_claude = frases_do_claude(pedido, lambda t: inteiro.update(texto=t), espera=espera,
+                                 sessao="fechamento", nova=nova, limite=cerebro.LIMITE_FECHAMENTO_S + 5)
 
     def frases():
-        if nova:
-            yield uma("Vamos fechar o dia.", f"Certo, {TRATAMENTO}. Vamos fechar o dia.")
+        if abertura:
+            yield abertura
         for frase in do_claude:
             if acabou[0]:
                 continue  # depois do [FIM] vêm os caminhos: não são falados
@@ -1867,8 +2039,9 @@ def responder_fechamento(texto, fala=None):
             if frase:
                 yield frase
 
-    tocar_fluxo(frases())
+    tocar_fluxo(frases(), ao_falar=ditas.append)
     if interrompido():
+        registrar_interrompida(texto, [f for f in ditas if f not in (espera, abertura) and f not in TODOS_PREAMBULOS])
         return 0
     resposta = inteiro.get("texto")
     if not resposta:

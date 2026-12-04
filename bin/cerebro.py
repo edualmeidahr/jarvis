@@ -49,6 +49,25 @@ class Sessao:
     def __init__(self, cmd, cwd, max_turnos=MAX_TURNOS, limite_s=LIMITE_S):
         self.cmd, self.cwd, self.max_turnos, self.limite_s = cmd, cwd, max_turnos, limite_s
         self.proc, self.turnos, self.ultimo, self.erro = None, 0, 0.0, None
+        self.respondendo, self.abandonada = False, False
+        self.trava_escrita = threading.Lock()
+
+    def abandonar(self):
+        """Quem perguntou foi embora (você interrompeu a fala, ou o cliente desistiu): manda o
+        Claude parar a resposta. Antes ele escrevia até o fim, e a pergunta nova (que espera a vez)
+        ficava esperando uma resposta que ninguém ia ouvir. O interrupt do stream-json devolve um
+        result de erro na hora, e a sessão continua (testado em 04/12)."""
+        with self.trava_escrita:
+            if not self.respondendo or self.abandonada or not self.proc or self.proc.poll() is not None:
+                return
+            self.abandonada = True
+            try:
+                self.proc.stdin.write(json.dumps({"type": "control_request", "request_id": f"parar-{time.time_ns()}",
+                                                  "request": {"subtype": "interrupt"}}) + "\n")
+                self.proc.stdin.flush()
+                log("quem perguntou foi embora: resposta interrompida")
+            except OSError:
+                pass
 
     def _abrir(self):
         self.fechar()
@@ -67,18 +86,37 @@ class Sessao:
                 self.proc.kill()
         self.proc = None
 
-    def perguntar(self, texto, ao_escrever=None, tentativa=0):
+    def perguntar(self, texto, ao_escrever=None, tentativa=0, ao_ferramenta=None, foi_embora=None):
         """A resposta inteira. ao_escrever(pedaço) recebe o texto conforme o Claude escreve:
         quem fala pode começar pela primeira frase (o bom dia longo ganha uns 3 s).
+        ao_ferramenta(nome) é chamado quando uma ferramenta começa (o Jarvis diz o que vai fazer).
         None se não respondeu ou deu erro; o erro fica em self.erro."""
+        acabou = threading.Event()
+        try:
+            self.respondendo, self.abandonada = True, False
+            if foi_embora is not None:
+                def vigiar():  # quem perguntou fechou a conexão no meio: para a resposta
+                    while not acabou.is_set():
+                        if foi_embora.wait(0.2) and not acabou.is_set():
+                            self.abandonar()
+                            return
+                threading.Thread(target=vigiar, daemon=True).start()
+            return self._perguntar(texto, ao_escrever, tentativa, ao_ferramenta)
+        finally:
+            acabou.set()
+            with self.trava_escrita:
+                self.respondendo = False
+
+    def _perguntar(self, texto, ao_escrever, tentativa, ao_ferramenta):
         texto_pedido = texto
         velha = time.time() - self.ultimo > OCIOSA_S or self.turnos >= self.max_turnos
         if self.proc is None or self.proc.poll() is not None or velha:
             self._abrir()
         self.ultimo = time.time()
         self.turnos += 1
-        self.proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": texto}}) + "\n")
-        self.proc.stdin.flush()
+        with self.trava_escrita:
+            self.proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": texto}}) + "\n")
+            self.proc.stdin.flush()
         resultado = {}
         escreveu = [False]
 
@@ -88,6 +126,14 @@ class Sessao:
                     ev = json.loads(linha)
                 except ValueError:
                     continue
+                if ao_ferramenta and ev.get("type") == "stream_event":
+                    e = ev.get("event") or {}
+                    bloco = e.get("content_block") or {}
+                    if e.get("type") == "content_block_start" and bloco.get("type") == "tool_use":
+                        try:
+                            ao_ferramenta(bloco.get("name") or "")
+                        except Exception:
+                            pass
                 if ao_escrever and ev.get("type") == "stream_event":
                     e = ev.get("event") or {}
                     pedaco = None
@@ -116,6 +162,9 @@ class Sessao:
             self.proc = None
             return None
         texto = resultado["texto"].strip()
+        if self.abandonada:  # o result de erro é o do interrupt: a sessão segue boa
+            self.erro = None
+            return None
         if resultado.get("erro"):
             # o texto é a mensagem de erro do claude, não uma resposta. Em 04/12 o login venceu e
             # o Jarvis devolvia "Failed to authenticate…" como resposta por 3 min. Uma sessão nova
@@ -125,7 +174,7 @@ class Sessao:
             self.proc = None
             self.erro = texto
             if tentativa == 0 and not escreveu[0]:
-                return self.perguntar(texto_pedido, ao_escrever, tentativa=1)
+                return self._perguntar(texto_pedido, ao_escrever, 1, ao_ferramenta)
             return None
         self.erro = None
         return texto
@@ -168,6 +217,20 @@ def servir():
                 def repassar(pedaco):  # em fluxo: cada pedaço vai na hora, uma linha por pedaço
                     con.sendall(json.dumps({"pedaco": pedaco}, ensure_ascii=False).encode() + b"\n")
 
+                def avisar_ferramenta(nome):
+                    con.sendall(json.dumps({"ferramenta": nome}, ensure_ascii=False).encode() + b"\n")
+
+                # o cliente não manda mais nada: recv só volta quando ele fecha a conexão
+                foi_embora = threading.Event()
+
+                def vigiar_cliente():
+                    try:
+                        con.recv(1)
+                    except OSError:
+                        pass
+                    foi_embora.set()
+                threading.Thread(target=vigiar_cliente, daemon=True).start()
+
                 nome = pedido.get("sessao") or ""
                 if nome and nome != "fechamento":
                     raise ValueError(f"sessão desconhecida: {nome}")
@@ -184,8 +247,13 @@ def servir():
                         outras[nome] = Sessao(jarvis.comando_fechamento(), jarvis.VAULT,
                                                max_turnos=80, limite_s=LIMITE_FECHAMENTO_S)
                     alvo = outras[nome] if nome else sessao
+                    if foi_embora.is_set():  # desistiu enquanto esperava a vez: nem pergunta
+                        log("quem perguntou foi embora antes da vez")
+                        return
                     t = time.time()
-                    texto = alvo.perguntar(pedido["texto"], repassar if pedido.get("fluxo") else None)
+                    fluxo = pedido.get("fluxo")
+                    texto = alvo.perguntar(pedido["texto"], repassar if fluxo else None,
+                                           ao_ferramenta=avisar_ferramenta if fluxo else None, foi_embora=foi_embora)
                     log(f"pergunta respondida em {time.time() - t:.1f}s")
                     if texto is None and falta_login(alvo.erro):
                         texto = LOGIN_VENCIDO
@@ -202,9 +270,11 @@ def servir():
         threading.Thread(target=atender, args=(con,), daemon=True).start()
 
 
-def perguntar(texto, limite=LIMITE_S + 5, ao_escrever=None, sessao=None, nova=False, fechar=False):
+def perguntar(texto, limite=LIMITE_S + 5, ao_escrever=None, sessao=None, nova=False, fechar=False,
+              ao_ferramenta=None):
     """Cliente (jarvis.py): a resposta, ou None se o cérebro não está de pé.
     ao_escrever(pedaço): recebe o texto conforme o Claude escreve.
+    ao_ferramenta(nome): uma ferramenta começou (só em fluxo).
     sessao="fechamento": a sessão do fechamento do dia (nova=True começa outra; fechar=True encerra)."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
@@ -217,6 +287,10 @@ def perguntar(texto, limite=LIMITE_S + 5, ao_escrever=None, sessao=None, nova=Fa
                 if "pedaco" in r:
                     if ao_escrever:
                         ao_escrever(r["pedaco"])
+                    continue
+                if "ferramenta" in r:
+                    if ao_ferramenta:
+                        ao_ferramenta(r["ferramenta"])
                     continue
                 return r.get("texto") if r.get("ok") else None
     except (OSError, ValueError):
