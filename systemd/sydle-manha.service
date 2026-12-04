@@ -1,11 +1,8 @@
 [Unit]
 Description=Rotina da manhã: rola tarefas, busca MRs e reviews no GitLab, redesenha o Painel.md
-# até 6 tentativas em 15 min, se a rede ou o chaveiro ainda não estiverem prontos
-StartLimitIntervalSec=900
-StartLimitBurst=6
 
 [Service]
 Type=oneshot
-ExecStart=%h/.claude/bin/manha.sh
-Restart=on-failure
-RestartSec=60
+# o vigia decide se roda o manha.sh agora (primeira vez do dia, ou a VPN acabou de entrar)
+ExecStart=%h/.claude/bin/manha-vigia.sh
+TimeoutStartSec=10min

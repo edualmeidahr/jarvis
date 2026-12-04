@@ -38,4 +38,7 @@ if [ "$gitlab" -eq 0 ] && [ ! -e "$carimbo" ]; then
 fi
 
 [ "$gitlab" -ne 0 ] || [ "$agenda" -ne 0 ] && exit 1
+# o dia já tem GitLab e agenda: o manha-vigia.sh para de tentar (vale também para o run na mão)
+touch "$CACHE/manha-ok-$(date +%F)"
+find "$CACHE" -maxdepth 1 -name 'manha-ok-*' ! -name "manha-ok-$(date +%F)" -delete 2>/dev/null
 exit 0

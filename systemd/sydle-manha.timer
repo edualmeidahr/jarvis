@@ -1,10 +1,11 @@
 [Unit]
-Description=Rotina da manhã nos dias úteis
+Description=Rotina da manhã nos dias úteis: às 7h, ou quando a máquina ligar e a VPN entrar
 
 [Timer]
-OnCalendar=Mon..Fri 07:00
-# máquina desligada às 7h: roda assim que você logar
-Persistent=true
+# a cada 2 min, das 7h às 19h58. Quem decide se roda é o manha-vigia.sh: uma vez completa por dia,
+# e de novo assim que a VPN aparecer (o GitLab só responde por ela)
+OnCalendar=Mon..Fri 07..19:00/2
+AccuracySec=15s
 
 [Install]
 WantedBy=timers.target

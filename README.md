@@ -11,7 +11,7 @@ Assistente de voz para o meu Linux (GNOME com Wayland). Roda quase tudo localmen
 - **Apps e sites**: abre por nome ("abre o Obsidian").
 - **Bom dia**: "bom dia" (ou o primeiro "Ei Jarvis" sozinho da manhã) traz clima, reuniões, GitLab, tarefas, três notícias e quantas melhorias ele ganhou desde ontem (os commits deste repositório), e termina oferecendo algo. "Vai chover amanhã?" e "quais as notícias?" respondem na hora.
 - **Personalidade**: o tom do J.A.R.V.I.S. do filme, calmo e com humor seco; o tratamento ("senhor") é configurável.
-- **Trabalho**: painel do GitLab às 7h, agenda do Google e lembrete de reunião 15 minutos antes. Também cria e edita tarefas no quadro do Obsidian.
+- **Trabalho**: painel do GitLab às 7h (ou assim que a máquina ligar e a VPN entrar, pelo `manha-vigia.sh`), agenda do Google e lembrete de reunião 15 minutos antes. Também cria e edita tarefas no quadro do Obsidian.
 - **Lembretes e rotinas**: "me lembra daqui a 20 minutos de…", "toda sexta às 17h me lembra de…".
 - **Memória**: "lembra que…" guarda o fato numa nota do vault. Ele também lembra os últimos 5 minutos de conversa.
 - **Claude**: perguntas livres, busca na web, resumo da página aberta, "o que tem na minha tela?" e "traduz isso" (o texto selecionado).
