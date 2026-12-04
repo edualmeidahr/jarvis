@@ -198,6 +198,7 @@ Se o erro falar de token ou login, diga que o login do ONE venceu e que ele roda
 Memória permanente (o que ele pediu para lembrar), pela ferramenta memoria (guardar, esquecer, listar).
 Os fatos guardados vêm junto, no mesmo lugar.
 A CONVERSA RECENTE, se houver, também está no fim: use para entender "e depois?", "e ele?", "o segundo".
+Resposta sua marcada ali como interrompida foi cortada por ele: ele só ouviu o trecho mostrado, não trate o resto como dito.
 Para futebol (placar ao vivo, resultado, próximo jogo) e notícias recentes sobre um tema, use PRIMEIRO
 as ferramentas futebol e noticias, que são instantâneas e atuais (a busca na web é lenta e atrasada para o que é ao vivo).
 Para o resto do que é de fora (documentação, preço, qualquer outro fato atual), pesquise na web
@@ -1272,8 +1273,10 @@ def dar_bom_dia(texto, rapido=False):
             pass
         if musica_:
             musica_.acabar()
-    if interrompido() and faladas:
-        guardar_resto_do_bom_dia(faladas, ditas, do_claude)
+    if interrompido():
+        registrar_interrompida(texto, ditas)  # antes do resto: o pedido novo já vem vindo
+        if faladas:
+            guardar_resto_do_bom_dia(faladas, ditas, do_claude)
     os.makedirs(os.path.dirname(BOM_DIA_FEITO), exist_ok=True)
     open(BOM_DIA_FEITO.format(dia=dt.date.today()), "w").close()
     notificar(texto, f"{saudacao} {' '.join(faladas)}")  # a oferta do fim fica esperando resposta
@@ -1348,10 +1351,29 @@ def _conversa():
     return [t for t in trocas if time.time() - t["quando"] < limite]
 
 
-def registrar(pergunta, resposta):
-    trocas = (_conversa() + [{"quando": time.time(), "voce": pergunta, "jarvis": resposta}])[-(16 if em_chamada() else 6):]
+def registrar(pergunta, resposta, interrompida=False):
+    troca = {"quando": time.time(), "voce": pergunta, "jarvis": resposta}
+    if interrompida:
+        troca["interrompida"] = True
+    trocas = (_conversa() + [troca])[-(16 if em_chamada() else 6):]
     os.makedirs(JV, exist_ok=True)
     json.dump(trocas, open(CONVERSA, "w"), ensure_ascii=False)
+
+
+def registrar_interrompida(texto, ditas):
+    """Você cortou a resposta no meio: a conversa guarda só as frases que chegaram a tocar, marcada
+    como interrompida. A sessão do cérebro tem a resposta inteira, e sem isto o Claude seguia como se
+    você tivesse ouvido tudo. É o que a OpenAI faz com conversation.item.truncate."""
+    registrar(reconhecer_pergunta(texto), " ".join(ditas), interrompida=True)
+
+
+def fala_do_jarvis(troca):
+    """A resposta como ele a ouviu: a interrompida diz até onde chegou."""
+    if not troca.get("interrompida"):
+        return troca["jarvis"]
+    if not troca["jarvis"]:
+        return "[ele te interrompeu antes de ouvir a resposta]"
+    return f"{troca['jarvis']} [ele te interrompeu nesta frase; o resto da resposta ele não ouviu]"
 
 
 def historico():
@@ -1359,7 +1381,16 @@ def historico():
     if not trocas:
         return ""
     return ("\n\nCONVERSA RECENTE (últimos minutos, a mais nova por último):\n" +
-            "\n".join(f"Ele: {t['voce']}\nVocê: {t['jarvis']}" for t in trocas))
+            "\n".join(f"Ele: {t['voce']}\nVocê: {fala_do_jarvis(t)}" for t in trocas))
+
+
+def nota_de_interrupcao():
+    """Para a sessão do fechamento, que não recebe a CONVERSA RECENTE: a resposta anterior foi
+    cortada? Vazio se não foi."""
+    trocas = _conversa()
+    if not trocas or not trocas[-1].get("interrompida"):
+        return ""
+    return f"(Sua resposta anterior, como ele ouviu: {fala_do_jarvis(trocas[-1])})\n"
 
 
 def notificar(texto, resposta, continuar=True):
@@ -1804,11 +1835,11 @@ def responder_em_fluxo(texto, valor):
     """A resposta do cérebro falada conforme ele escreve: a primeira frase toca enquanto ele
     escreve o resto. Antes a fala esperava a resposta inteira (1 a 2 s a mais)."""
     falar.etapa("jarvis.py vai perguntar ao Claude")
-    inteiro = {}
+    inteiro, ditas = {}, []
     jeito = MODO_CHAMADA if em_chamada() else ""
     pedido = lambda: f"{jeito}ESTADO DE AGORA (dado, não é pergunta):{contexto(dt.datetime.now().astimezone())}\n\nPERGUNTA: {valor}"
-    do_claude = frases_do_claude(pedido, lambda t: inteiro.update(texto=t),
-                                 espera=uma("Um momento.", "Um instante.", "Deixa eu ver."))
+    espera = uma("Um momento.", "Um instante.", "Deixa eu ver.")
+    do_claude = frases_do_claude(pedido, lambda t: inteiro.update(texto=t), espera=espera)
 
     def frases():
         for frase in do_claude:
@@ -1817,8 +1848,9 @@ def responder_em_fluxo(texto, valor):
                 continue
             yield frase
 
-    tocar_fluxo(frases())
+    tocar_fluxo(frases(), ao_falar=ditas.append)
     if interrompido():  # você falou por cima: a resposta fica pela metade, de propósito
+        registrar_interrompida(texto, [f for f in ditas if f != espera])  # o "Um momento." não é resposta
         return 0
     resposta = inteiro.get("texto")
     if not resposta:  # sem cérebro: o jeito antigo, um `claude` por pedido
@@ -1851,14 +1883,16 @@ def responder_fechamento(texto, fala=None):
         pedido = lambda: (f"COMECE O FECHAMENTO DE HOJE ({dt.date.today():%Y-%m-%d}). "
                           f"Saída do estado.py:\n\n{estado_do_dia()}")
     else:
-        pedido = f"ELE: {fala}"
-    inteiro, acabou = {}, [False]
-    do_claude = frases_do_claude(pedido, lambda t: inteiro.update(texto=t), espera=None if nova else uma(
-        "Um momento.", "Deixa eu ver."), sessao="fechamento", nova=nova, limite=cerebro.LIMITE_FECHAMENTO_S + 5)
+        pedido = f"{nota_de_interrupcao()}ELE: {fala}"
+    inteiro, acabou, ditas = {}, [False], []
+    espera = None if nova else uma("Um momento.", "Deixa eu ver.")
+    abertura = uma("Vamos fechar o dia.", f"Certo, {TRATAMENTO}. Vamos fechar o dia.") if nova else None
+    do_claude = frases_do_claude(pedido, lambda t: inteiro.update(texto=t), espera=espera,
+                                 sessao="fechamento", nova=nova, limite=cerebro.LIMITE_FECHAMENTO_S + 5)
 
     def frases():
-        if nova:
-            yield uma("Vamos fechar o dia.", f"Certo, {TRATAMENTO}. Vamos fechar o dia.")
+        if abertura:
+            yield abertura
         for frase in do_claude:
             if acabou[0]:
                 continue  # depois do [FIM] vêm os caminhos: não são falados
@@ -1867,8 +1901,9 @@ def responder_fechamento(texto, fala=None):
             if frase:
                 yield frase
 
-    tocar_fluxo(frases())
+    tocar_fluxo(frases(), ao_falar=ditas.append)
     if interrompido():
+        registrar_interrompida(texto, [f for f in ditas if f not in (espera, abertura)])
         return 0
     resposta = inteiro.get("texto")
     if not resposta:
