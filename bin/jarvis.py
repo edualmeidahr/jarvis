@@ -53,6 +53,7 @@ falar = _modulo("falar")
 acao = _modulo("acao")
 memoria = _modulo("memoria")
 lembrar = _modulo("lembrar")
+rastro = _modulo("rastro")  # o rastro dos pedidos, para a aba "Jarvis" da tela
 
 # marcas que o jarvis.py e o escuta.py trocam (processos diferentes)
 JV = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "jarvis")
@@ -1508,6 +1509,7 @@ def notificar(texto, resposta, continuar=True, pergunta=None):
             pergunta = termina_perguntando(resposta)
         with open(CONTINUAR, "w") as f:
             f.write("pergunta" if pergunta else "")
+    rastro.registrar("resposta", resposta=resposta, pergunta=bool(continuar and pergunta))
 
 
 def reconhecer_pergunta(texto):
@@ -1635,8 +1637,12 @@ def main():
         if mostrar:
             print(f"ditado → clipboard: {texto}")
         return DITADO
+    if not mostrar:  # a aba "Jarvis" da tela mostra como cada pedido foi entendido
+        sub = valor[0] if tipo in ("acao", "fonte") and isinstance(valor, (tuple, list)) and valor else ""
+        rastro.registrar("pedido", texto=reconhecer_pergunta(texto), tipo=f"{tipo}:{sub}" if sub else tipo,
+                         origem=os.environ.get("JARVIS_ORIGEM", "voz"))
 
-    so_som = tipo == "acao" and valor[0] in ("midia", "volume")  # "abaixa o volume" segue local
+    so_som =tipo == "acao" and valor[0] in ("midia", "volume")  # "abaixa o volume" segue local
     if tipo_chamada() == "fechamento" and tipo not in ("chamada", "fechamento") and not so_som:
         # no fechamento, "não", "beleza", "nada" são respostas às perguntas dele: tudo vai para a sessão
         if mostrar:

@@ -39,21 +39,15 @@ import re
 import secrets
 import subprocess
 import sys
-import threading
 import time
 import urllib.parse
 
 BIN = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(BIN)
 PAGINA = os.path.join(REPO, "tela", "deck.html")
-BOTOES = os.path.expanduser("~/.config/jarvis/deck.json")
 CHAVE = os.path.expanduser("~/.config/jarvis/deck-chave")
 PORTA = int(os.environ.get("JARVIS_DECK_PORTA", "8766"))
-ESPERA_S = 8  # depois disso o botão responde "rodando" e o comando segue sozinho
-PEDIDO_S = 120  # o Claude buscando na web pode levar um minuto
-PEDIDO_MAX = 500
 JV = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "jarvis")
-CONVERSA = os.path.join(JV, "conversa.json")
 COOKIE = "deck"
 
 _spec = importlib.util.spec_from_file_location("tela", os.path.join(BIN, "tela.py"))
@@ -64,8 +58,16 @@ _spec = importlib.util.spec_from_file_location("modo", os.path.join(BIN, "modo.p
 modo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(modo)
 
+# os botões, o som e o "pedir ao Jarvis" moram no comandos.py: a tela usa os mesmos
+_spec = importlib.util.spec_from_file_location("comandos", os.path.join(BIN, "comandos.py"))
+comandos = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(comandos)
+ler_botoes, apertar, nivel, volume, mudo, microfone, conversa = (
+    comandos.ler_botoes, comandos.apertar, comandos.nivel, comandos.volume, comandos.mudo, comandos.microfone,
+    comandos.conversa)
+SAIDA, ENTRADA, pedindo = comandos.SAIDA, comandos.ENTRADA, comandos.pedindo
+
 tocando = tela.Cache(["python3", os.path.join(BIN, "acao.py"), "agora"], 3)
-pedindo = threading.Lock()
 escuta = tela.Cache(["systemctl", "--user", "is-active", "jarvis-escuta"], 2)
 
 
@@ -117,112 +119,6 @@ def endereco():
         return None
     ip = next((r for nome, r in rs if nome.startswith("wl")), rs[0][1]).ip
     return f"http://{ip}:{PORTA}/?chave={chave()}"
-
-
-def ler_botoes():
-    """As seções com um id em cada botão (a ordem no arquivo) e a versão, para a página saber
-    quando se refazer. O comando não sai daqui: a página só vê rótulo e ícone."""
-    try:
-        secoes = json.load(open(BOTOES, encoding="utf-8"))
-        versao = os.stat(BOTOES).st_mtime
-    except (OSError, ValueError) as erro:
-        return {"versao": 0, "secoes": [], "erro": f"deck.json: {erro}"}, []
-    comandos, publico = [], []
-    for s in secoes:
-        itens = []
-        for b in s.get("botoes", []):
-            itens.append({"id": len(comandos), "rotulo": b["rotulo"], "icone": b.get("icone", ""),
-                          "estado": b.get("estado", ""), "destaque": b.get("destaque", ""),
-                          "tipo": b.get("tipo", "")})
-            comandos.append([os.path.expanduser(p) for p in b["comando"]] if b.get("comando") else None)
-        publico.append({"secao": s.get("secao", ""), "botoes": itens})
-    return {"versao": versao, "secoes": publico}, comandos
-
-
-def apertar(n):
-    _, comandos = ler_botoes()
-    if not 0 <= n < len(comandos) or not comandos[n]:
-        return {"ok": False, "saida": "Esse botão não existe mais. A página vai se refazer."}
-    env = dict(os.environ, PATH=os.path.expanduser("~/.local/bin") + ":/usr/local/bin:/usr/bin:/bin")
-    try:
-        p = subprocess.Popen(comandos[n], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             env=env, start_new_session=True)
-    except OSError as erro:
-        return {"ok": False, "saida": str(erro)}
-    try:
-        saida, _ = p.communicate(timeout=ESPERA_S)
-    except subprocess.TimeoutExpired:
-        threading.Thread(target=p.communicate, daemon=True).start()  # recolhe quando terminar
-        return {"ok": True, "saida": "Rodando…"}
-    linhas = [l for l in saida.strip().splitlines() if l.strip()]
-    return {"ok": p.returncode == 0, "saida": linhas[-1] if linhas else ("Feito." if p.returncode == 0 else
-                                                                          f"Saiu com {p.returncode}.")}
-
-
-SAIDA, ENTRADA = "@DEFAULT_AUDIO_SINK@", "@DEFAULT_AUDIO_SOURCE@"
-
-
-def nivel(no):
-    """(volume em %, mudo) de uma saída ou entrada do PipeWire; (None, False) se não deu."""
-    try:
-        r = subprocess.run(["wpctl", "get-volume", no], capture_output=True, text=True, timeout=2).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None, False
-    m = re.search(r"([\d.]+)", r)
-    return (round(float(m[1]) * 100) if m else None), "MUTED" in r
-
-
-def volume(n):
-    """A barra do deck mexe no volume do computador, sempre. O "volume" do acao.py, com o Spotify
-    tocando, mexe no do Spotify: a barra mostraria um número e o som seria outro."""
-    n = max(0, min(100, n))
-    subprocess.run(["wpctl", "set-mute", SAIDA, "0"], check=False)
-    subprocess.run(["wpctl", "set-volume", SAIDA, f"{n}%"], check=False)
-    return {"ok": True, "saida": f"Volume em {n}%."}
-
-
-def mudo():
-    subprocess.run(["wpctl", "set-mute", SAIDA, "toggle"], check=False)
-    return {"ok": True, "saida": "Som desligado." if nivel(SAIDA)[1] else "Som de volta."}
-
-
-def microfone():
-    """O mudo vale para a entrada padrão, que é a que o Meet usa. O microfone sem eco do Jarvis lê
-    dela também, então o "Ei Jarvis" fica surdo junto, e é o esperado de um mudo."""
-    subprocess.run(["wpctl", "set-mute", ENTRADA, "toggle"], check=False)
-    return "Microfone mudo." if nivel(ENTRADA)[1] else "Microfone ligado."
-
-
-def conversa():
-    try:
-        trocas = json.load(open(CONVERSA))
-    except (OSError, ValueError):
-        return []
-    return [{"quando": t["quando"], "voce": t["voce"], "jarvis": t["jarvis"]} for t in trocas[-8:]]
-
-
-def pedir(texto):
-    """Um pedido por vez: dois jarvis.py juntos falariam um por cima do outro."""
-    texto = " ".join(texto.split())[:PEDIDO_MAX]
-    if not texto:
-        return {"ok": False, "resposta": "Pedido vazio."}
-    if not pedindo.acquire(blocking=False):
-        return {"ok": False, "resposta": "Ainda estou no pedido anterior."}
-    try:
-        desde = time.time()
-        try:
-            r = subprocess.run(["python3", os.path.join(BIN, "jarvis.py"), f"Jarvis, {texto}"],
-                               capture_output=True, text=True, timeout=PEDIDO_S)
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "resposta": "Demorou demais. Se ele terminar, a resposta aparece na conversa."}
-        novas = [t for t in conversa() if t["quando"] >= desde]
-        if novas:
-            return {"ok": True, "resposta": novas[-1]["jarvis"]}
-        # música, volume e afins não entram na conversa: vale o que ele imprimiu, se imprimiu
-        linhas = [l for l in r.stdout.strip().splitlines() if l.strip()]
-        return {"ok": r.returncode == 0, "resposta": linhas[-1] if linhas else "Feito."}
-    finally:
-        pedindo.release()
 
 
 def jarvis_agora():
@@ -319,7 +215,7 @@ class Pedido(http.server.BaseHTTPRequestHandler):
         elif caminho == "/estado":
             self._json(estado())
         elif caminho == "/conversa":
-            self._json(conversa())
+            self._json(conversa(8))
         else:
             self.send_error(404)
 
@@ -339,7 +235,7 @@ class Pedido(http.server.BaseHTTPRequestHandler):
                 corpo = json.loads(self.rfile.read(min(tamanho, 4096)) or b"{}")
             except ValueError:
                 return self.send_error(400)
-            self._json(pedir(str(corpo.get("texto", ""))))
+            self._json(comandos.pedir(str(corpo.get("texto", "")), origem="deck"))
         else:
             self.send_error(404)
 

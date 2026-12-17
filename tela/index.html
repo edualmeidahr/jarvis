@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="jarvis-token" content="__TOKEN__">
 <title>J.A.R.V.I.S</title>
 <style>
   /* A tela do Jarvis. Servida por bin/tela.py em 127.0.0.1; pergunta /dados a cada meio segundo.
@@ -36,8 +37,9 @@
     color: var(--texto);
     font: 15px/1.35 "Inter", "Cantarell", "Ubuntu", system-ui, sans-serif;
     overflow: hidden;
-    cursor: none;
   }
+  /* no Início, parada no canto, o ponteiro some depois de uns segundos sem mexer */
+  body[data-ocioso="1"] { cursor: none; }
   body.ouvindo  { --acento: var(--ouvindo);  --brilho: rgba(47, 140, 255, 0.50); }
   body.pensando { --acento: var(--pensando); --brilho: rgba(242, 179, 61, 0.40); }
   body.falando  { --acento: var(--falando);  --brilho: rgba(70, 200, 255, 0.45); }
@@ -234,6 +236,91 @@
   }
   .legenda.some { opacity: 0; }
 
+  /* ------------------------------------------------------------------ abas
+     Início é a tela de sempre. Conversa e Jarvis ocupam o espaço da linha do tempo, das colunas e da
+     esfera; o topo (relógio, nome, estado) fica nas três. */
+  .abas { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--borda);
+          background: var(--cartao-2); margin-bottom: 8px; }
+  .abas button { font: inherit; font-size: 13px; color: var(--texto-2); background: none; border: 0; border-radius: 999px;
+                 padding: 5px 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  .abas button kbd { font-family: var(--mono); font-size: 9px; color: var(--texto-3); }
+  .abas button:hover { color: var(--texto); }
+  .abas button[aria-selected="true"] { background: rgba(70, 150, 255, .22); color: var(--texto); box-shadow: inset 0 0 0 1px var(--borda); }
+  .abas button:focus-visible, .botao:focus-visible, .mini-botao:focus-visible, .envio button:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+  .aba { grid-column: 1 / -1; grid-row: 2 / 5; min-height: 0; display: none; gap: 16px; }
+  body[data-aba="conversa"] .aba-conversa, body[data-aba="jarvis"] .aba-jarvis { display: grid; }
+  body:not([data-aba="inicio"]) :is(.linha-tempo, .coluna, .centro, .palco, .legenda) { display: none !important; }
+  .aba-conversa { grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); }
+  .aba-jarvis { grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); }
+  .aba .cartao { display: flex; flex-direction: column; min-height: 0; }
+  .aba .pilha { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+  .rolagem { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(96,170,255,.3) transparent; }
+
+  /* conversa: as trocas de hoje, a caixa de pedido e as sugestões */
+  .falas { display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+  .bal { max-width: 82%; padding: 8px 12px; border-radius: 12px; font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
+  .bal small { display: block; font-family: var(--mono); font-size: 9px; letter-spacing: 1.5px; color: var(--texto-3); margin-bottom: 2px; text-transform: uppercase; }
+  .bal.voce { align-self: flex-end; background: rgba(70, 150, 255, .20); border: 1px solid var(--borda); }
+  .bal.jarvis { align-self: flex-start; background: rgba(8, 22, 50, .75); border: 1px solid rgba(96,170,255,.14); color: var(--texto-2); }
+  .bal.jarvis.esperando { color: var(--pensando); font-style: italic; }
+  .vazio-texto { color: var(--texto-3); font-size: 14px; margin: auto; text-align: center; }
+  .envio { display: flex; gap: 8px; margin-top: 12px; }
+  .envio input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 15px; color: var(--texto); background: rgba(4, 12, 32, .7);
+                 border: 1px solid var(--borda); border-radius: 10px; padding: 9px 12px; }
+  .envio input:focus { outline: none; border-color: var(--acento); box-shadow: 0 0 0 1px var(--acento); }
+  .envio button { font: inherit; font-size: 14px; color: var(--texto); background: rgba(70, 150, 255, .25); border: 1px solid var(--borda);
+                  border-radius: 10px; padding: 0 16px; cursor: pointer; }
+  .envio button:disabled { opacity: .5; cursor: default; }
+  .sugestoes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .sugestoes button { font: inherit; font-size: 12px; color: var(--texto-2); background: none; border: 1px solid var(--borda); border-radius: 999px;
+                      padding: 3px 10px; cursor: pointer; }
+  .sugestoes button:hover { color: var(--texto); border-color: var(--acento); }
+
+  /* controles: volume e os botões do deck.json */
+  .volume { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .volume input { flex: 1 1 auto; accent-color: var(--acento); }
+  .volume b { font-variant-numeric: tabular-nums; min-width: 40px; text-align: right; font-weight: 500; }
+  .secao-botoes small { display: block; font-family: var(--mono); font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: var(--texto-3); margin: 10px 0 6px; }
+  .grade { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .botao { position: relative; font: inherit; font-size: 12px; color: var(--texto); background: rgba(70, 150, 255, .10); border: 1px solid var(--borda);
+           border-radius: 10px; padding: 8px 4px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .botao span { font-size: 17px; line-height: 1; }
+  .botao:hover { border-color: var(--acento); }
+  .botao.ligado::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%;
+                         background: var(--acento); box-shadow: 0 0 8px var(--acento); }
+  .botao.destaque { border-color: var(--alerta); box-shadow: 0 0 10px rgba(255,138,76,.35); }
+  .botao.ocupado { opacity: .55; }
+
+  /* jarvis: rastro dos pedidos, serviços, memória e lembretes */
+  .rastro { list-style: none; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
+  .rastro li { padding: 8px 10px; border-radius: 10px; background: rgba(4, 12, 32, .55); border: 1px solid rgba(96,170,255,.12); font-size: 13px; }
+  .rastro .linha1 { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+  .rastro .hora { font-family: var(--mono); font-size: 11px; color: var(--texto-3); flex: 0 0 auto; }
+  .rastro .disse { color: var(--texto); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }
+  .rastro .resp { color: var(--texto-2); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+  .rastro .cont { margin-top: 4px; font-size: 12px; color: var(--texto-3); }
+  .rastro .cont.ruim { color: var(--alerta); }
+  .rastro .cont.bom { color: var(--acento); }
+  .rastro li.silencio .disse { color: var(--texto-3); font-style: italic; }
+  .linhas { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .linhas li { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--texto-2); min-width: 0; }
+  .linhas li > .txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .linhas li b { color: var(--texto); font-weight: 500; }
+  .ponto { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--texto-3); }
+  .ponto.ok { background: #3ddc97; box-shadow: 0 0 8px rgba(61,220,151,.6); }
+  .ponto.falha { background: var(--alerta); box-shadow: 0 0 8px rgba(255,138,76,.6); }
+  .mini-botao { flex: 0 0 auto; font: inherit; font-size: 11px; color: var(--texto-2); background: none; border: 1px solid var(--borda);
+                border-radius: 7px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+  .mini-botao:hover { color: var(--texto); border-color: var(--acento); }
+  .mini-botao.confirmar { color: var(--alerta); border-color: var(--alerta); }
+
+  /* aviso: o resultado de uma ação, embaixo, some sozinho */
+  .aviso { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 9; padding: 8px 16px; border-radius: 10px;
+           background: rgba(8, 22, 50, .95); border: 1px solid var(--borda); font-size: 14px; color: var(--texto);
+           opacity: 0; pointer-events: none; transition: opacity .25s; max-width: 70vw; }
+  .aviso.mostra { opacity: 1; }
+  .aviso.erro { border-color: var(--alerta); }
+
   /* tela baixa (o notebook, 768 px): tudo um pouco menor para caber sem cortar */
   @media (max-height: 820px) {
     .tela { padding: 16px 24px 8px; gap: 8px 16px; }
@@ -287,6 +374,11 @@
       <div class="contagem" id="contagem"></div>
     </div>
     <div class="situacao">
+      <nav class="abas" role="tablist" aria-label="Abas da tela">
+        <button role="tab" data-aba="inicio" aria-selected="true">Início <kbd>1</kbd></button>
+        <button role="tab" data-aba="conversa" aria-selected="false">Conversa <kbd>2</kbd></button>
+        <button role="tab" data-aba="jarvis" aria-selected="false">Jarvis <kbd>3</kbd></button>
+      </nav><br>
       <span class="chip"><i></i><span id="estado">Em espera</span></span>
       <div class="sub" id="escuta"></div>
     </div>
@@ -358,7 +450,61 @@
   <div class="palco" id="palco"><div class="heroi-slot" id="heroi"></div><div class="doca" id="doca"></div></div>
 
   <footer class="legenda some" id="legenda"></footer>
+
+  <!-- aba Conversa: as trocas de hoje e um pedido em texto, como se fosse falado -->
+  <section class="aba aba-conversa" role="tabpanel" aria-label="Conversa">
+    <article class="cartao">
+      <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span>
+        <span class="rotulos"><small>Conversa · Hoje</small><b>O que vocês conversaram</b></span>
+        <span class="etiquetas"><span class="etiqueta" id="conversa-etq">—</span></span></div>
+      <div class="rolagem" id="falas-rolagem"><div class="falas" id="falas"></div></div>
+      <form class="envio" id="envio" autocomplete="off">
+        <input id="pedido" maxlength="500" placeholder="Peça ao Jarvis…  (atalho: /)" aria-label="Pedido ao Jarvis">
+        <button type="submit" id="enviar">Enviar</button>
+      </form>
+      <div class="sugestoes" id="sugestoes"></div>
+    </article>
+    <article class="cartao">
+      <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></span>
+        <span class="rotulos"><small>Computador · Comandos</small><b>Controles rápidos</b></span></div>
+      <div class="rolagem">
+        <div class="volume">
+          <button class="mini-botao" id="mudo" type="button" aria-label="Liga e desliga o som">🔊</button>
+          <input type="range" id="volume" min="0" max="100" step="1" aria-label="Volume do computador">
+          <b id="volume-num">—</b>
+        </div>
+        <div id="botoes"></div>
+      </div>
+    </article>
+  </section>
+
+  <!-- aba Jarvis: como ele entendeu cada pedido, os serviços, a memória e os lembretes -->
+  <section class="aba aba-jarvis" role="tabpanel" aria-label="Jarvis">
+    <article class="cartao">
+      <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span>
+        <span class="rotulos"><small>Diagnóstico · Rastro</small><b>Últimos pedidos</b></span>
+        <span class="etiquetas"><span class="etiqueta" id="rastro-etq">—</span></span></div>
+      <div class="rolagem"><ul class="rastro" id="rastro"></ul></div>
+    </article>
+    <div class="pilha">
+      <article class="cartao">
+        <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+          <span class="rotulos"><small>Sistema · Serviços</small><b id="servicos-titulo">—</b></span></div>
+        <ul class="linhas" id="servicos"></ul>
+      </article>
+      <article class="cartao" style="flex: 1 1 auto">
+        <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6c0 2.4 1.4 3.6 2 5h8c.6-1.4 2-2.6 2-5a6 6 0 0 0-6-6zM9 18h6M10 21h4"/></svg></span>
+          <span class="rotulos"><small>Memória · Lembretes</small><b>O que ele guarda</b></span></div>
+        <div class="rolagem">
+          <ul class="linhas" id="memoria"></ul>
+          <div class="secao-botoes"><small>Lembretes e rotinas</small></div>
+          <ul class="linhas" id="lembretes-lista"></ul>
+        </div>
+      </article>
+    </div>
+  </section>
 </div>
+<div class="aviso" id="aviso" role="status" aria-live="polite"></div>
 
 <script>
 // ------------------------------------------------------------------ dados
@@ -494,6 +640,7 @@ function desenhar(d) {
 
   atualizarPalco(!!d.palco);
   classesDoCorpo();
+  if (window.aoDados) window.aoDados(d);  // as abas (abas.js): controles, volta do bom dia, recarga
 }
 
 // ------------------------------------------------------------------ palco
@@ -676,6 +823,8 @@ function cor(alpha) {
 }
 
 function quadro(t) {
+  // fora do Início a esfera não aparece: não desenha (o notebook agradece)
+  if (document.body.dataset.aba && document.body.dataset.aba !== "inicio") { ultimo = 0; requestAnimationFrame(quadro); return; }
   const dt = Math.min(50, t - (ultimo || t)); ultimo = t;
   corAtual = getComputedStyle(document.body).getPropertyValue("--acento").trim() || "#3fa8ff";
   const reduzir = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -765,5 +914,6 @@ function quadro(t) {
 }
 requestAnimationFrame(quadro);
 </script>
+<script src="/abas.js"></script>
 </body>
 </html>

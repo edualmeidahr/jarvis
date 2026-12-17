@@ -11,13 +11,25 @@ meio segundo; o servidor monta a resposta com o que já existe:
 - briefing.json: clima, agenda, GitLab, tarefas, notícias, melhorias (o bom dia grava;
   se estiver velho, este servidor pede um novo, no máximo a cada 20 min)
 - o que está tocando (acao.py agora) e os lembretes (lembrar.py listar), com cache curto
+
+As abas Conversa e Jarvis também mandam ações (POST): os botões do deck.json, o volume, um pedido
+em texto, reiniciar um serviço, esquecer um fato, cancelar um lembrete. Quem decide o que roda é o
+comandos.py, por uma lista fechada. Mesmo só em 127.0.0.1, ação pede três travas, porque qualquer
+site aberto no Chrome consegue mandar um fetch para cá:
+- Host: só 127.0.0.1 e localhost na porta da tela. Barra o DNS rebinding (um domínio de fora que
+  passa a apontar para 127.0.0.1 e lê a página, com o token dentro);
+- token: sorteado a cada partida do serviço e escrito na página. Vai no cabeçalho X-Jarvis-Token,
+  e cabeçalho próprio força o navegador a perguntar antes (preflight), que daqui sai sem permissão;
+- Origin: se veio, tem de ser a própria tela.
 """
 import datetime as dt
+import hmac
 import http.server
 import importlib.util
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -26,6 +38,7 @@ import time
 BIN = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(BIN)
 PAGINA = os.path.join(REPO, "tela", "index.html")
+ABAS = os.path.join(REPO, "tela", "abas.js")  # as abas Conversa e Jarvis
 JV = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "jarvis")
 ESTADO = os.path.join(JV, "estado.json")
 CARTOES = os.path.join(JV, "briefing.json")
@@ -35,6 +48,11 @@ ENDERECO = f"http://127.0.0.1:{PORTA}/"
 BRIEFING_VELHO_S = 1200
 NIVEL_VOZ = os.path.join(JV, "voz-nivel.json")  # falar.py: a curva de volume da frase que toca
 NIVEL_MIC = os.path.join(JV, "mic-nivel.json")
+TOKEN = secrets.token_urlsafe(24)  # a página recebe no HTML; as ações só valem com ele
+HOSTS = {f"127.0.0.1:{PORTA}", f"localhost:{PORTA}"}
+PARTIDA = time.time()
+ORIGENS = {f"http://{h}" for h in HOSTS}
+CORPO_MAX = 8192
 PALCO = os.path.join(JV, "palco")  # jarvis.py: existe enquanto o bom dia fala  # escuta.py: o volume do microfone enquanto ouve
 
 
@@ -93,6 +111,8 @@ def _modulo(nome):
 
 
 spotify = _modulo("spotify")
+comandos = _modulo("comandos")
+modo = _modulo("modo")
 _fila = {"quando": 0.0, "proxima": ""}
 
 
@@ -139,6 +159,25 @@ tocando = Cache(["python3", os.path.join(BIN, "acao.py"), "agora"], 4)
 lembretes = Cache(["python3", os.path.join(BIN, "lembrar.py"), "listar"], 30)
 escuta = Cache(["systemctl", "--user", "is-active", "jarvis-escuta"], 5)
 _briefing = {"pedido": 0.0}
+
+
+def controles():
+    """O que a aba Conversa mostra nos botões: volume, mudos, modo e se o "Ei Jarvis" está ligado."""
+    vol, som_mudo = comandos.nivel(comandos.SAIDA)
+    rs = reunioes()
+    m = modo.estado()
+    return {"volume": vol, "mudo": som_mudo, "pedindo": comandos.pedindo.locked(),
+            "estados": {"escuta": escuta.get() == "active", "microfone-mudo": comandos.nivel(comandos.ENTRADA)[1],
+                        "som-mudo": som_mudo, "reuniao-agora": bool(rs and rs[0]["agora"]),
+                        "modo-reuniao": m["modo"] == "reuniao", "modo-foco": m["modo"] == "foco"}}
+
+
+def painel_jarvis():
+    return {"servicos": comandos.servicos(), "memoria": comandos.memoria(), "lembretes": comandos.lembretes()}
+
+
+_controles = CacheFn(controles, 1)
+_jarvis = CacheFn(painel_jarvis, 3)
 
 
 def cartoes():
@@ -188,24 +227,91 @@ def dados():
         "mrs": c.get("mrs") or [], "reviews": c.get("reviews") or [], "tarefas": c.get("tarefas") or [],
         "reunioes": reunioes(), "dia": reunioes_do_dia(), "tocando": tocando.get(), "musica": musica.get(),
         "lembretes": [l for l in lembretes.get().splitlines() if l and not l.startswith("nenhum")],
+        "controles": _controles.get(),
+        "partida": PARTIDA,  # mudou: o serviço reiniciou, e a página se recarrega (token e HTML novos)
     }
 
 
 class Pedido(http.server.BaseHTTPRequestHandler):
-    def _responder(self, corpo, tipo):
-        self.send_response(200)
+    def _responder(self, corpo, tipo, status=200):
+        self.send_response(status)
         self.send_header("Content-Type", tipo)
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(corpo)
 
+    def _json(self, dado, status=200):
+        self._responder(json.dumps(dado, ensure_ascii=False).encode(), "application/json; charset=utf-8", status)
+
+    def _host_ok(self):
+        if self.headers.get("Host", "") in HOSTS:
+            return True
+        self._responder(b"Host recusado.", "text/plain; charset=utf-8", 403)
+        return False
+
     def do_GET(self):
-        if self.path.startswith("/nivel"):
-            self._responder(json.dumps(nivel()).encode(), "application/json")
-        elif self.path.startswith("/dados"):
-            self._responder(json.dumps(dados(), ensure_ascii=False).encode(), "application/json; charset=utf-8")
-        elif self.path in ("/", "/index.html"):
-            self._responder(open(PAGINA, "rb").read(), "text/html; charset=utf-8")
+        if not self._host_ok():
+            return
+        caminho = self.path.split("?", 1)[0]
+        if caminho == "/nivel":
+            self._json(nivel())
+        elif caminho == "/dados":
+            self._json(dados())
+        elif caminho in ("/", "/index.html"):
+            pagina = open(PAGINA, encoding="utf-8").read().replace("__TOKEN__", TOKEN)
+            self._responder(pagina.encode(), "text/html; charset=utf-8")
+        elif caminho == "/abas.js":
+            self._responder(open(ABAS, "rb").read(), "text/javascript; charset=utf-8")
+        elif caminho == "/botoes":
+            self._json(comandos.ler_botoes()[0])
+        elif caminho == "/conversa":
+            self._json(comandos.conversa(40))
+        elif caminho == "/rastro":
+            self._json(_modulo("rastro").turnos(40))
+        elif caminho == "/jarvis":
+            self._json(_jarvis.get() or painel_jarvis())
+        else:
+            self.send_error(404)
+
+    def _corpo(self):
+        """O JSON do pedido, ou None. Só aceita application/json: formulário de outro site (que
+        não precisa de preflight) nunca chega como JSON."""
+        if not self.headers.get("Content-Type", "").startswith("application/json"):
+            return None
+        try:
+            tamanho = int(self.headers.get("Content-Length", 0))
+            return json.loads(self.rfile.read(min(tamanho, CORPO_MAX)) or b"{}")
+        except ValueError:
+            return None
+
+    def do_POST(self):
+        if not self._host_ok():
+            return
+        origem = self.headers.get("Origin")
+        if (origem and origem not in ORIGENS) or not hmac.compare_digest(self.headers.get("X-Jarvis-Token", ""), TOKEN):
+            return self._json({"ok": False, "saida": "Pedido recusado: recarregue a tela."}, 403)
+        corpo = self._corpo()
+        if corpo is None or not isinstance(corpo, dict):
+            return self._json({"ok": False, "saida": "Pedido mal formado."}, 400)
+        caminho = self.path.split("?", 1)[0]
+        if m := re.fullmatch(r"/botao/(\d+)", caminho):
+            self._json(comandos.apertar(int(m[1])))
+        elif m := re.fullmatch(r"/volume/(\d{1,3})", caminho):
+            self._json(comandos.volume(int(m[1])))
+        elif caminho == "/mudo":
+            self._json(comandos.mudo())
+        elif caminho == "/pedir":
+            self._json(comandos.pedir(str(corpo.get("texto", "")), origem="tela"))
+        elif caminho == "/servico/reiniciar":
+            self._json(comandos.reiniciar(str(corpo.get("nome", ""))))
+        elif caminho == "/memoria/esquecer":
+            r = comandos.esquecer(str(corpo.get("fato", "")))
+            _jarvis.quando = 0  # a lista muda: refaz no próximo pedido
+            self._json(r)
+        elif caminho == "/lembrete/cancelar":
+            r = comandos.cancelar_lembrete(str(corpo.get("descricao", "")))
+            _jarvis.quando = 0
+            self._json(r)
         else:
             self.send_error(404)
 

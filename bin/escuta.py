@@ -98,6 +98,10 @@ _spec_e = importlib.util.spec_from_file_location("estado", os.path.join(BIN, "es
 estado = importlib.util.module_from_spec(_spec_e)
 _spec_e.loader.exec_module(estado)  # o ponto colorido na barra do GNOME
 
+_spec_r = importlib.util.spec_from_file_location("rastro", os.path.join(BIN, "rastro.py"))
+rastro = importlib.util.module_from_spec(_spec_r)
+_spec_r.loader.exec_module(rastro)  # a aba "Jarvis" da tela: por que ouviu ou não ouviu
+
 _spec = importlib.util.spec_from_file_location("acao", os.path.join(BIN, "acao.py"))
 acao = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(acao)
@@ -564,11 +568,13 @@ class Escuta:
             return False
         if amostras is None and continuacao:
             log("continuação: ninguém falou, conversa encerrada")
+            rastro.registrar("silencio", contexto="continuacao")
             self.surdo_ate = time.time() + FOLGA_S
             return False
         if amostras is None:
             vol = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"], capture_output=True, text=True).stdout.strip()
             log(f"acordei, mas ninguém falou (pico {self.pico}/32767, VAD máx {self.vad_max:.2f}, microfone {vol})")
+            rastro.registrar("silencio", contexto="acordou", motivo=f"acordou e ninguém falou (VAD máx {self.vad_max:.2f})")
             bolha("--fim", "Não ouvi nada.", "Pode chamar de novo quando quiser.")
             self.surdo_ate = time.time() + FOLGA_S
             return False
@@ -686,12 +692,16 @@ class Escuta:
                     # gênero com música tocando, a continuação era pulada e a resposta nunca era ouvida
                     if e and e["status"] == "Playing" and not self.perguntou:
                         log("continuação pulada: tem música tocando")
+                        rastro.registrar("continuacao", decisao="pulada", motivo="tinha música tocando")
                     elif self.continuacoes >= MAX_CONTINUACOES and not self.perguntou:
                         log("continuação pulada: já foram duas seguidas")
+                        rastro.registrar("continuacao", decisao="pulada", motivo="já foram duas seguidas")
                     else:
                         # pergunta dele não gasta o limite: a conversa está aberta de propósito
                         if not self.perguntou:
                             self.continuacoes += 1
+                        rastro.registrar("continuacao", decisao="ouvindo",
+                                         motivo="ele perguntou" if self.perguntou else "")
                         self.acordar(mic, continuacao=True, pergunta=self.perguntou)
                         self._zerar()
                     continue
