@@ -522,12 +522,14 @@ class Escuta:
             self.ativos += 1
         threading.Thread(target=rodar, daemon=True).start()
 
-    def acordar(self, mic, tentativa=1, continuacao=False, chamada=False, previo=None, espera_s=None):
+    def acordar(self, mic, tentativa=1, continuacao=False, chamada=False, previo=None, pergunta=False):
         """Ouve um pedido e entrega. False: ninguém falou.
         previo: interrompido pela sua voz, sem "Ei Jarvis". Você já está falando: a gravação começa
         com o áudio de antes (previo) e não pula o nome, que não foi dito. Antes, o começo da fala
         era tratado como o nome e jogado fora: em 02/12 e 03/12 a interrupção acabou em "ninguém
-        falou" com voz no microfone (VAD 0,73)."""
+        falou" com voz no microfone (VAD 0,73).
+        pergunta: a continuação responde a uma pergunta dele. Espera mais, e uma palavra só ("Rock.",
+        "Não.") já é resposta, como na chamada."""
         interrupcao = previo is not None
         if chamada:
             bolha("--nova", "Em chamada…", "Diga “tchau” para desligar.")
@@ -549,9 +551,10 @@ class Escuta:
                 amostras = self.ouvir_pedido(mic, ESPERA_FALA_S, continuacao=True,
                                              fala_minima_s=FALA_MINIMA_CHAMADA_S, previo=previo)
         else:
+            espera = CONTINUACAO_PERGUNTA_S if pergunta else CONTINUACAO_S if continuacao else ESPERA_FALA_S
+            minima = FALA_MINIMA_CHAMADA_S if pergunta else FALA_MINIMA_CONTINUACAO_S
             with acao.abaixar_musica(0.15):  # com a música alta, o VAD nunca ouve o silêncio do fim
-                amostras = self.ouvir_pedido(mic, espera_s or (CONTINUACAO_S if continuacao else ESPERA_FALA_S),
-                                             continuacao)
+                amostras = self.ouvir_pedido(mic, espera, continuacao, fala_minima_s=minima)
         estado.marcar("pensando" if amostras is not None else "parado")
         if amostras is None and chamada:
             return False
@@ -678,7 +681,10 @@ class Escuta:
                 if self.continuar and not self.ocupado():
                     self.continuar = False
                     e = acao.tocando()
-                    if e and e["status"] == "Playing":
+                    # pergunta dele abre a escuta mesmo com música: ela baixa enquanto ele ouve, e a voz
+                    # é decidida pelo microfone sem eco. Em 17/12 o "modo descoberta" perguntava o
+                    # gênero com música tocando, a continuação era pulada e a resposta nunca era ouvida
+                    if e and e["status"] == "Playing" and not self.perguntou:
                         log("continuação pulada: tem música tocando")
                     elif self.continuacoes >= MAX_CONTINUACOES and not self.perguntou:
                         log("continuação pulada: já foram duas seguidas")
@@ -686,8 +692,7 @@ class Escuta:
                         # pergunta dele não gasta o limite: a conversa está aberta de propósito
                         if not self.perguntou:
                             self.continuacoes += 1
-                        self.acordar(mic, continuacao=True,
-                                     espera_s=CONTINUACAO_PERGUNTA_S if self.perguntou else None)
+                        self.acordar(mic, continuacao=True, pergunta=self.perguntou)
                         self._zerar()
                     continue
                 if self.de_novo and not self.ocupado():

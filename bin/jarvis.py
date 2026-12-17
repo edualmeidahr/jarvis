@@ -1480,11 +1480,13 @@ def nota_de_interrupcao():
     return f"(Sua resposta anterior, como ele ouviu: {fala_do_jarvis(trocas[-1])})\n"
 
 
-def notificar(texto, resposta, continuar=True):
+def notificar(texto, resposta, continuar=True, pergunta=None):
     """A resposta fecha a bolha da conversa: em cima o que você disse, embaixo o que ele respondeu.
     Também guarda a troca (memória da conversa) e avisa a escuta para ouvir a continuação.
     continuar=False: depois de tocar música ou abrir app não há o que continuar — e ouvir com a
-    música tocando transcrevia a letra como se fosse pedido ("AC/Wide Explosão")."""
+    música tocando transcrevia a letra como se fosse pedido ("AC/Wide Explosão").
+    pergunta: a resposta espera uma resposta sua mesmo sem "?" ("Me diga um gênero."). Sem ele,
+    vale o "?" no fim. Pergunta faz a escuta ouvir mesmo com música tocando."""
     if interrompido():
         return
     # login vencido pede ação sua: a bolha aparece mesmo com as notificações só "importantes"
@@ -1493,8 +1495,10 @@ def notificar(texto, resposta, continuar=True):
     if continuar:
         os.makedirs(JV, exist_ok=True)
         # terminou perguntando: a escuta espera mais pela resposta (CONTINUACAO_PERGUNTA_S)
+        if pergunta is None:
+            pergunta = resposta.rstrip().endswith("?")
         with open(CONTINUAR, "w") as f:
-            f.write("pergunta" if resposta.rstrip().endswith("?") else "")
+            f.write("pergunta" if pergunta else "")
 
 
 def reconhecer_pergunta(texto):
@@ -1651,7 +1655,8 @@ def main():
             open(PERGUNTA_DESCOBERTA, "w").close()
             fala = uma("Qual gênero, ou uma música para eu me basear?",
                        "Me diga um gênero ou uma música de partida.")
-            notificar(texto, fala)  # a escuta ouve a resposta sem precisar do "Ei Jarvis"
+            # a escuta ouve a resposta sem precisar do "Ei Jarvis", mesmo com música tocando
+            notificar(texto, fala, pergunta=True)
             falar.tocar(fala)
             return 0
         return descobrir_musicas(texto, base)
