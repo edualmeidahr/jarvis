@@ -248,10 +248,13 @@
   .abas button[aria-selected="true"] { background: rgba(70, 150, 255, .22); color: var(--texto); box-shadow: inset 0 0 0 1px var(--borda); }
   .abas button:focus-visible, .botao:focus-visible, .mini-botao:focus-visible, .envio button:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
   .aba { grid-column: 1 / -1; grid-row: 2 / 5; min-height: 0; display: none; gap: 16px; }
-  body[data-aba="conversa"] .aba-conversa, body[data-aba="jarvis"] .aba-jarvis { display: grid; }
+  body[data-aba="conversa"] .aba-conversa, body[data-aba="musica"] .aba-musica, body[data-aba="trabalho"] .aba-trabalho,
+  body[data-aba="jarvis"] .aba-jarvis { display: grid; }
   body:not([data-aba="inicio"]) :is(.linha-tempo, .coluna, .centro, .palco, .legenda) { display: none !important; }
   .aba-conversa { grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); }
   .aba-jarvis { grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); }
+  .aba-musica { grid-template-columns: minmax(0, 1.2fr) minmax(300px, 1fr); }
+  .aba-trabalho { grid-template-columns: minmax(0, 1.3fr) minmax(320px, 1fr); }
   .aba .cartao { display: flex; flex-direction: column; min-height: 0; }
   .aba .pilha { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
   .rolagem { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(96,170,255,.3) transparent; }
@@ -313,6 +316,41 @@
                 border-radius: 7px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
   .mini-botao:hover { color: var(--texto); border-color: var(--acento); }
   .mini-botao.confirmar { color: var(--alerta); border-color: var(--alerta); }
+
+  /* música */
+  .faixa.grande { gap: 16px; }
+  .faixa.grande img { width: 132px; height: 132px; border-radius: 12px; }
+  .faixa.grande .t { font-size: 22px; font-weight: 500; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .faixa.grande .a { font-size: 15px; }
+  .transporte { display: flex; justify-content: center; gap: 14px; margin-top: 10px; }
+  .transporte button { font-size: 20px; width: 52px; height: 44px; border-radius: 12px; color: var(--texto); cursor: pointer;
+                       background: rgba(70, 150, 255, .12); border: 1px solid var(--borda); }
+  .transporte button#mt-play { width: 64px; background: rgba(70, 150, 255, .28); }
+  .transporte button:hover { border-color: var(--acento); }
+  .transporte button:focus-visible, .linhas button.linha:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+  .dica { color: var(--texto-3); font-size: 12px; margin-top: 10px; }
+  .fila img { width: 32px; height: 32px; border-radius: 5px; flex: 0 0 auto; object-fit: cover; }
+  .linhas button.linha { flex: 1 1 auto; min-width: 0; text-align: left; font: inherit; font-size: 13px; color: var(--texto-2);
+                         background: none; border: 0; padding: 3px 0; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .linhas button.linha:hover { color: var(--texto); }
+
+  /* trabalho */
+  .mr { padding: 10px 0; border-top: 1px solid rgba(96, 170, 255, .12); }
+  .mr:first-of-type { border-top: 0; padding-top: 0; }
+  .grupo { font-family: var(--mono); font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: var(--texto-3); margin: 12px 0 6px; }
+  .grupo:first-child { margin-top: 0; }
+  .mr-cab { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .mr-cab b { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mr-sub { color: var(--texto-3); font-size: 12px; margin-top: 3px; }
+  .mr-sub .vez { color: var(--alerta); }
+  .threads { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .threads button { font: inherit; font-size: 11px; color: var(--texto-2); background: rgba(4, 12, 32, .55); border: 1px solid var(--borda);
+                    border-radius: 7px; padding: 2px 8px; cursor: pointer; }
+  .threads button.vez { color: var(--alerta); border-color: var(--alerta); }
+  .threads button:hover { color: var(--texto); }
+  .linhas li.passou { opacity: .45; }
+  .linhas li.agora b::after { content: " ●"; color: var(--acento); }
+  .envio select { font: inherit; font-size: 14px; color: var(--texto); background: rgba(4, 12, 32, .7); border: 1px solid var(--borda); border-radius: 10px; padding: 0 8px; }
 
   /* aviso: o resultado de uma ação, embaixo, some sozinho */
   .aviso { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 9; padding: 8px 16px; border-radius: 10px;
@@ -377,7 +415,9 @@
       <nav class="abas" role="tablist" aria-label="Abas da tela">
         <button role="tab" data-aba="inicio" aria-selected="true">Início <kbd>1</kbd></button>
         <button role="tab" data-aba="conversa" aria-selected="false">Conversa <kbd>2</kbd></button>
-        <button role="tab" data-aba="jarvis" aria-selected="false">Jarvis <kbd>3</kbd></button>
+        <button role="tab" data-aba="musica" aria-selected="false">Música <kbd>3</kbd></button>
+        <button role="tab" data-aba="trabalho" aria-selected="false">Trabalho <kbd>4</kbd></button>
+        <button role="tab" data-aba="jarvis" aria-selected="false">Jarvis <kbd>5</kbd></button>
       </nav><br>
       <span class="chip"><i></i><span id="estado">Em espera</span></span>
       <div class="sub" id="escuta"></div>
@@ -476,6 +516,77 @@
         <div id="botoes"></div>
       </div>
     </article>
+  </section>
+
+  <!-- aba Música: o que toca, a fila, tocar por texto, descobrir e as playlists -->
+  <section class="aba aba-musica" role="tabpanel" aria-label="Música">
+    <div class="pilha">
+      <article class="cartao">
+        <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+          <span class="rotulos"><small>Áudio · Tocando agora</small><b id="mt-estado">—</b></span>
+          <span class="etiquetas"><span class="etiqueta" id="mt-onde" hidden></span></span></div>
+        <div class="faixa grande"><img id="mt-capa" alt="" hidden><div><div class="t" id="mt-titulo">Nada tocando</div><div class="a" id="mt-artista"></div></div></div>
+        <div class="barra"><i id="mt-barra"></i></div>
+        <div class="tempos"><span id="mt-pos"></span><span id="mt-dur"></span></div>
+        <div class="transporte">
+          <button type="button" data-midia="anterior" aria-label="Música anterior">⏮</button>
+          <button type="button" data-midia="alternar" id="mt-play" aria-label="Tocar ou pausar">⏯</button>
+          <button type="button" data-midia="proxima" aria-label="Próxima música">⏭</button>
+        </div>
+      </article>
+      <article class="cartao">
+        <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></span>
+          <span class="rotulos"><small>Pedir · Música</small><b>Tocar ou descobrir</b></span></div>
+        <form class="envio" id="f-tocar" autocomplete="off">
+          <input id="i-tocar" maxlength="120" placeholder="Música, artista ou playlist" aria-label="O que tocar">
+          <button type="submit">Tocar</button>
+        </form>
+        <form class="envio" id="f-descobrir" autocomplete="off">
+          <input id="i-descobrir" maxlength="120" placeholder="Músicas novas a partir de um gênero ou música" aria-label="Base do modo descoberta">
+          <button type="submit">Descobrir</button>
+        </form>
+        <div class="dica">Tocar vai direto, sem o Jarvis falar. Descobrir passa por ele: o Claude sugere, e a fila entra no lugar da música atual.</div>
+      </article>
+    </div>
+    <div class="pilha">
+      <article class="cartao" style="flex: 1 1 0">
+        <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><path d="M3 6h13M3 12h13M3 18h9M19 15v6M16 18h6"/></svg></span>
+          <span class="rotulos"><small>Spotify · A seguir</small><b>Fila</b></span></div>
+        <div class="rolagem"><ul class="linhas fila" id="fila"></ul></div>
+      </article>
+      <article class="cartao" style="flex: 1 1 0">
+        <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/><path d="M17 14v6l4-3z"/></svg></span>
+          <span class="rotulos"><small>Spotify · Suas listas</small><b>Playlists</b></span></div>
+        <div class="rolagem"><ul class="linhas" id="playlists"></ul></div>
+      </article>
+    </div>
+  </section>
+
+  <!-- aba Trabalho: MRs e threads, a agenda de hoje e as tarefas do quadro -->
+  <section class="aba aba-trabalho" role="tabpanel" aria-label="Trabalho">
+    <article class="cartao">
+      <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 4-6 3.5-10 5"/></svg></span>
+        <span class="rotulos"><small>GitLab · Merge requests</small><b id="gl-titulo">—</b></span>
+        <span class="etiquetas"><span class="etiqueta" id="gl-quando">—</span><button type="button" class="mini-botao" id="gl-atualizar">Atualizar</button></span></div>
+      <div class="rolagem" id="mrs"></div>
+    </article>
+    <div class="pilha">
+      <article class="cartao">
+        <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span>
+          <span class="rotulos"><small>Agenda · Hoje</small><b id="tr-agenda-titulo">—</b></span></div>
+        <ul class="linhas" id="tr-agenda"></ul>
+      </article>
+      <article class="cartao" style="flex: 1 1 0">
+        <div class="cab"><span class="icone"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/></svg></span>
+          <span class="rotulos"><small>Quadro · Obsidian</small><b id="tr-tarefas-titulo">Tarefas abertas</b></span></div>
+        <div class="rolagem"><ul class="linhas" id="tr-tarefas"></ul></div>
+        <form class="envio" id="f-tarefa" autocomplete="off">
+          <input id="i-tarefa" maxlength="200" placeholder="Nova tarefa" aria-label="Nova tarefa">
+          <select id="s-quando" aria-label="Quando"><option value="hoje">hoje</option><option value="amanha">amanhã</option></select>
+          <button type="submit">Criar</button>
+        </form>
+      </article>
+    </div>
   </section>
 
   <!-- aba Jarvis: como ele entendeu cada pedido, os serviços, a memória e os lembretes -->

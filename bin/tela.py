@@ -178,6 +178,15 @@ def painel_jarvis():
 
 _controles = CacheFn(controles, 1)
 _jarvis = CacheFn(painel_jarvis, 3)
+_fila = CacheFn(comandos.fila, 8)
+_playlists = CacheFn(comandos.playlists, 300)  # mudam pouco, e a lista inteira são várias páginas da API
+_trabalho = CacheFn(comandos.trabalho, 5)
+
+
+def agora_ou(cache):
+    """O valor do cache; se ainda não tem (a primeira vez), calcula na hora."""
+    v = cache.get()
+    return cache.fn() if v is None else v
 
 
 def cartoes():
@@ -269,7 +278,11 @@ class Pedido(http.server.BaseHTTPRequestHandler):
         elif caminho == "/rastro":
             self._json(_modulo("rastro").turnos(40))
         elif caminho == "/jarvis":
-            self._json(_jarvis.get() or painel_jarvis())
+            self._json(agora_ou(_jarvis))
+        elif caminho == "/musica":
+            self._json({"fila": agora_ou(_fila), "playlists": agora_ou(_playlists)})
+        elif caminho == "/trabalho":
+            self._json(agora_ou(_trabalho))
         else:
             self.send_error(404)
 
@@ -307,6 +320,34 @@ class Pedido(http.server.BaseHTTPRequestHandler):
         elif caminho == "/memoria/esquecer":
             r = comandos.esquecer(str(corpo.get("fato", "")))
             _jarvis.quando = 0  # a lista muda: refaz no próximo pedido
+            self._json(r)
+        elif m := re.fullmatch(r"/midia/(\w+)", caminho):
+            r = comandos.midia(m[1])
+            musica.quando = _fila.quando = 0  # o cartão e a fila mudam: refaz no próximo pedido
+            self._json(r)
+        elif caminho == "/tocar":
+            r = comandos.tocar(corpo.get("busca", ""))
+            musica.quando = _fila.quando = 0
+            self._json(r)
+        elif caminho == "/playlist":
+            r = comandos.tocar_playlist(str(corpo.get("nome", "")), agora_ou(_playlists))
+            musica.quando = _fila.quando = 0
+            self._json(r)
+        elif caminho == "/descobrir":
+            r = comandos.descobrir(corpo.get("base", ""))
+            _fila.quando = 0
+            self._json(r)
+        elif caminho == "/abrir":
+            self._json(comandos.abrir(str(corpo.get("tipo", "")), str(corpo.get("id", ""))))
+        elif caminho == "/gitlab/atualizar":
+            self._json(comandos.atualizar_gitlab())
+        elif caminho == "/tarefa/criar":
+            r = comandos.tarefa_criar(corpo.get("texto", ""), str(corpo.get("quando", "")))
+            _trabalho.quando = 0
+            self._json(r)
+        elif caminho == "/tarefa/concluir":
+            r = comandos.tarefa_concluir(str(corpo.get("nome", "")))
+            _trabalho.quando = 0
             self._json(r)
         elif caminho == "/lembrete/cancelar":
             r = comandos.cancelar_lembrete(str(corpo.get("descricao", "")))

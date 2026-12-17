@@ -1,4 +1,4 @@
-// As abas da tela: Início (a de sempre, no index.html), Conversa e Jarvis.
+// As abas da tela: Início (a de sempre, no index.html), Conversa, Música, Trabalho e Jarvis.
 // Servido pelo bin/tela.py em /abas.js. As ações vão por POST com o token que a página recebe no
 // HTML (ver o começo do tela.py: por que o token, o Host e o Origin).
 (() => {
@@ -10,6 +10,7 @@
   const hhmm = (t) => new Date(t * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
   const trocar = (el, html) => { if (el.innerHTML !== html) el.innerHTML = html; };
 
+  const ABAS = ["inicio", "conversa", "musica", "trabalho", "jarvis"];  // a ordem dos atalhos 1 a 5
   let aba = "inicio", ultimoUso = Date.now(), partida = null, esperando = null;
 
   // ---------------------------------------------------------------- ações
@@ -47,12 +48,14 @@
 
   // ---------------------------------------------------------------- abas
   function irPara(nova, focar = false) {
-    if (!["inicio", "conversa", "jarvis"].includes(nova)) return;
+    if (!ABAS.includes(nova)) return;
     aba = nova;
     document.body.dataset.aba = nova;
     try { sessionStorage.setItem("jarvis-aba", nova); } catch (e) { /* sem storage: só não lembra a aba */ }
     document.querySelectorAll(".abas button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.aba === nova)));
     if (nova === "conversa") { buscarConversa(true); buscarBotoes(); if (focar) setTimeout(() => $("pedido").focus(), 0); }
+    if (nova === "musica") { buscarMusica(); if (ultimosDados) desenharTocando(ultimosDados); }
+    if (nova === "trabalho") buscarTrabalho();
     if (nova === "jarvis") { buscarRastro(); buscarJarvis(); }
   }
   document.body.dataset.aba = "inicio";
@@ -63,9 +66,10 @@
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") { if (digitando()) document.activeElement.blur(); else irPara("inicio"); return; }
     if (digitando()) return;
-    if (e.key === "1") irPara("inicio");
-    else if (e.key === "2") irPara("conversa");
-    else if (e.key === "3") irPara("jarvis");
+    if (/^[1-5]$/.test(e.key)) {
+      if (document.activeElement?.closest(".abas")) document.activeElement.blur();  // o anel ficava na aba clicada antes
+      irPara(ABAS[+e.key - 1]);
+    }
     else if (e.key === "/") { e.preventDefault(); irPara("conversa", true); }
   });
 
@@ -76,15 +80,19 @@
     const parado = (Date.now() - ultimoUso) / 1000;
     document.body.dataset.ocioso = aba === "inicio" && parado > CURSOR_S ? "1" : "0";
     // fora do Início, sem uso: volta. Não volta com pedido em andamento nem com texto digitado
-    if (aba !== "inicio" && parado > OCIOSO_S && !esperando && !$("pedido").value.trim()) irPara("inicio");
+    const digitado = ["pedido", "i-tocar", "i-descobrir", "i-tarefa"].some((id) => $(id).value.trim());
+    if (aba !== "inicio" && parado > OCIOSO_S && !esperando && !digitado) irPara("inicio");
   }, 1000);
 
   // chamado pelo desenhar() do index.html a cada /dados
+  let ultimosDados = null;
   window.aoDados = (d) => {
+    ultimosDados = d;
     if (partida === null) partida = d.partida;
     else if (d.partida && d.partida !== partida) location.reload();  // serviço reiniciou: token e página novos
     if (d.palco && aba !== "inicio") irPara("inicio");                // o bom dia começou: a apresentação manda
     if (d.controles) desenharControles(d.controles);
+    if (aba === "musica") desenharTocando(d);
   };
 
   // ---------------------------------------------------------------- conversa
@@ -218,6 +226,148 @@
     if (r) { avisar(r.saida, !r.ok); setTimeout(buscarJarvis, 1500); }
   });
 
+  // ---------------------------------------------------------------- música
+  const mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+  let faixa = null;
+  function desenharTocando(d) {
+    faixa = d.musica || null;
+    const texto = (d.tocando || "").replace(/^Está tocando /, "").replace(/^Está pausado: /, "");
+    const nada = !faixa && (!texto || /^Não tem nada/.test(texto));
+    const pausado = faixa ? !faixa.tocando : /^Está pausado/.test(d.tocando || "");
+    $("mt-estado").textContent = nada ? "Silêncio" : pausado ? "Pausado" : "Tocando";
+    $("mt-play").textContent = !nada && !pausado ? "⏸" : "▶";
+    const capa = $("mt-capa");
+    capa.hidden = !faixa?.capa;
+    if (faixa?.capa && capa.getAttribute("src") !== faixa.capa) capa.src = faixa.capa;
+    const onde = faixa ? "Spotify" : (texto.match(/ no (YouTube Music|Chrome|YouTube|Spotify)\.?$/) || [])[1];
+    $("mt-onde").hidden = !onde || nada;
+    $("mt-onde").textContent = onde || "";
+    $("mt-titulo").textContent = nada ? "Nada tocando" : faixa ? faixa.titulo : texto.replace(/ no (YouTube Music|Chrome|YouTube|Spotify)\.?$/, "");
+    $("mt-artista").textContent = faixa ? faixa.artista : "";
+    progresso();
+  }
+  function progresso() {
+    const f = faixa;
+    if (!f || !f.duracao_ms) { $("mt-barra").style.width = "0"; $("mt-pos").textContent = $("mt-dur").textContent = ""; return; }
+    const pos = Math.min(f.duracao_ms, f.progresso_ms + (f.tocando ? Date.now() - f.quando * 1000 : 0));
+    $("mt-barra").style.width = `${(100 * pos) / f.duracao_ms}%`;
+    $("mt-pos").textContent = mmss(pos);
+    $("mt-dur").textContent = mmss(f.duracao_ms);
+  }
+  setInterval(() => { if (aba === "musica") progresso(); }, 1000);
+
+  async function buscarMusica() {
+    let m;
+    try { m = await (await fetch("/musica", { cache: "no-store" })).json(); } catch (e) { return; }
+    trocar($("fila"), m.fila.length ? m.fila.map((t) =>
+      `<li>${t.capa ? `<img src="${esc(t.capa)}" alt="">` : ""}<span class="txt"><b>${esc(t.titulo)}</b> · ${esc(t.artista)}</span></li>`).join("")
+      : `<li><span class="txt">Fila vazia, ou o Spotify não está tocando.</span></li>`);
+    trocar($("playlists"), m.playlists.length ? m.playlists.map((p) =>
+      `<li><button type="button" class="linha" data-playlist="${esc(p)}" title="Tocar ${esc(p)}">▶ ${esc(p)}</button></li>`).join("")
+      : `<li><span class="txt">Sem playlists (o Spotify está ligado?).</span></li>`);
+  }
+
+  document.querySelector(".transporte").addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-midia]");
+    if (!b) return;
+    const r = await acao(`/midia/${b.dataset.midia}`);
+    if (r) avisar(r.saida, !r.ok);
+    setTimeout(buscarMusica, 1200);
+  });
+  $("playlists").addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-playlist]");
+    if (!b) return;
+    avisar(`Procurando ${b.dataset.playlist}…`);
+    const r = await acao("/playlist", { nome: b.dataset.playlist });
+    if (r) avisar(r.saida, !r.ok);
+    setTimeout(buscarMusica, 1500);
+  });
+  $("f-tocar").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const busca = $("i-tocar").value.trim();
+    if (!busca) return;
+    $("i-tocar").value = "";
+    avisar(`Procurando ${busca}…`);
+    const r = await acao("/tocar", { busca });
+    if (r) avisar(r.saida, !r.ok);
+    setTimeout(buscarMusica, 1500);
+  });
+  $("f-descobrir").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const base = $("i-descobrir").value.trim();
+    if (!base) return;
+    $("i-descobrir").value = "";
+    const botao = e.target.querySelector("button");
+    botao.disabled = true;
+    avisar("Montando a fila: a primeira música entra em uns segundos.");
+    esperando = `descobrir: ${base}`;  // não volta ao Início no meio
+    const r = await acao("/descobrir", { base });
+    esperando = null;
+    botao.disabled = false;
+    if (r) avisar((r.resposta || "").split("\n")[0], !r.ok);
+    buscarMusica();
+  });
+
+  // ---------------------------------------------------------------- trabalho
+  const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+  function blocoMr(m) {
+    const vez = m.threads.filter((t) => t.sua_vez).length;
+    const sub = [m.issue, m.draft ? "rascunho" : "", m.autor && !/Eduardo/.test(m.autor) ? m.autor.split(" ")[0] : "",
+                 m.threads.length ? plural(m.threads.length, "thread aberta", "threads abertas") : "sem threads abertas"]
+      .filter(Boolean).map(esc).join(" · ") + (vez ? ` · <span class="vez">${vez} na sua vez</span>` : "");
+    return `<div class="mr"><div class="mr-cab"><span class="etiqueta">!${esc(m.iid)}</span><b title="${esc(m.titulo)}">${esc(m.titulo)}</b>` +
+      `<button type="button" class="mini-botao" data-abrir="mr" data-id="${esc(m.iid)}">Abrir</button></div>` +
+      `<div class="mr-sub">${sub}</div>` +
+      (m.threads.length ? `<ul class="threads">${m.threads.map((t) =>
+        `<li><button type="button" class="${t.sua_vez ? "vez" : ""}" data-abrir="thread" data-id="${esc(m.iid)}:${esc(t.n)}"` +
+        ` title="Abrir a thread no GitLab">#${esc(t.n ?? "·")} ${esc(t.local)}</button></li>`).join("")}</ul>` : "") + `</div>`;
+  }
+
+  async function buscarTrabalho() {
+    let t;
+    try { t = await (await fetch("/trabalho", { cache: "no-store" })).json(); } catch (e) { return; }
+    const vez = [...t.meus, ...t.reviews, ...t.outros].reduce((n, m) => n + m.threads.filter((x) => x.sua_vez).length, 0);
+    $("gl-titulo").textContent = t.erro ? "Não consegui falar com o GitLab" : vez ? plural(vez, "thread esperando você", "threads esperando você") : "Nada esperando você";
+    $("gl-quando").textContent = t.gerado_em ? `às ${t.gerado_em.slice(11, 16)}` : "—";
+    const grupos = [["Seus MRs", t.meus], ["Para revisar", t.reviews], ["Threads em MRs de outros", t.outros.filter((m) => m.threads.length)]];
+    trocar($("mrs"), grupos.filter(([, l]) => l.length).map(([nome, l]) => `<div class="grupo">${nome}</div>${l.map(blocoMr).join("")}`).join("")
+      || `<div class="vazio-texto">Nada pendente no GitLab.</div>`);
+
+    const agora = Date.now();
+    const futuras = t.agenda.filter((e) => Date.parse(e.fim) > agora).length;
+    $("tr-agenda-titulo").textContent = t.agenda.length ? (futuras ? plural(futuras, "reunião pela frente", "reuniões pela frente") : "Acabaram as reuniões") : "Agenda livre";
+    trocar($("tr-agenda"), t.agenda.length ? t.agenda.map((e) => {
+      const passou = Date.parse(e.fim) < agora, ja = Date.parse(e.inicio) <= agora && !passou;
+      return `<li class="${passou ? "passou" : ja ? "agora" : ""}"><span class="txt"><b>${esc(e.inicio.slice(11, 16))}</b> ${esc(e.titulo)}</span>` +
+        (e.tem_link && !passou ? `<button type="button" class="mini-botao" data-abrir="reuniao" data-id="${esc(e.id)}">Entrar</button>` : "") + `</li>`;
+    }).join("") : `<li><span class="txt">Nenhuma reunião hoje.</span></li>`);
+
+    $("tr-tarefas-titulo").textContent = t.tarefas.length ? plural(t.tarefas.length, "tarefa aberta", "tarefas abertas") : "Tarefas abertas";
+    const hoje = new Date().toISOString().slice(0, 10);
+    trocar($("tr-tarefas"), t.tarefas.length ? t.tarefas.map((x) =>
+      `<li><span class="txt" title="${esc(x.nome)}"><b>${esc(x.data === hoje ? "hoje" : x.dia || x.data || "—")}</b> ${esc(x.nome)}${x.issue ? ` · ${esc(x.issue)}` : ""}</span>` +
+      `<button type="button" class="mini-botao" data-concluir="${esc(x.nome)}">Concluir</button></li>`).join("")
+      : `<li><span class="txt">Nada aberto no quadro.</span></li>`);
+  }
+
+  document.querySelector(".aba-trabalho").addEventListener("click", async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    let r = null;
+    if (b.dataset.abrir) r = await acao("/abrir", { tipo: b.dataset.abrir, id: b.dataset.id });
+    else if (b.dataset.concluir) { if (!confirmar(b)) return; r = await acao("/tarefa/concluir", { nome: b.dataset.concluir }); setTimeout(buscarTrabalho, 800); }
+    else if (b.id === "gl-atualizar") { r = await acao("/gitlab/atualizar"); setTimeout(buscarTrabalho, 15000); }
+    if (r) avisar(r.saida, !r.ok);
+  });
+  $("f-tarefa").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const texto = $("i-tarefa").value.trim();
+    if (!texto) return;
+    const r = await acao("/tarefa/criar", { texto, quando: $("s-quando").value });
+    if (r) { avisar(r.saida, !r.ok); if (r.ok) $("i-tarefa").value = ""; }
+    setTimeout(buscarTrabalho, 800);
+  });
+
   // recarregou (serviço reiniciado): volta para a aba em que estava
   try { const antes = sessionStorage.getItem("jarvis-aba"); if (antes && antes !== "inicio") irPara(antes); } catch (e) { /* sem storage */ }
 
@@ -225,5 +375,7 @@
   setInterval(() => {
     if (aba === "conversa") { buscarConversa(); buscarBotoes(); }
     if (aba === "jarvis") { buscarRastro(); buscarJarvis(); }
+    if (aba === "musica") buscarMusica();
+    if (aba === "trabalho") buscarTrabalho();
   }, 2500);
 })();
