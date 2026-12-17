@@ -534,7 +534,8 @@ _COISAS = r"(umas |algumas |uma |um )?(musicas?|sons?|coisas?|artistas?|bandas?)
 _NOVAS = r"(novas?|novos?|diferentes?|que eu (nao conheco|nunca ouvi))"
 _PEDIR = r"(me )?(mostra|mostre|apresenta|apresente|sugere|sugira|recomenda|recomende|toca|toque|tocar|coloca|coloque|bota|bote|poe|ponha)"
 DESCOBRIR = re.compile(
-    rf"^(((ativa|ativar|liga|ligar|abre|abrir)( o)? |(entra|entrar) no )?modo descoberta|"
+    # o Parakeet ouve "modo descoberto" e "modo de descoberta" (17/12, com música tocando)
+    rf"^(((ativa|ativar|liga|ligar|abre|abrir)( o)? |(entra|entrar) no )?modo (de )?descobert[ao]|"
     rf"(eu )?(quero|vamos|bora)( (ouvir|escutar|conhecer|descobrir))? {_COISAS} {_NOVAS}|"
     rf"(quero |vamos |bora )?(conhecer|descobrir) {_COISAS}( {_NOVAS})?|"
     rf"(ouvir|escutar) {_COISAS} {_NOVAS}|"  # o "quero" da frente sai antes, no sem_enchimento
@@ -1480,13 +1481,21 @@ def nota_de_interrupcao():
     return f"(Sua resposta anterior, como ele ouviu: {fala_do_jarvis(trocas[-1])})\n"
 
 
+def termina_perguntando(resposta):
+    """A resposta pede uma resposta sua? Vale "?" numa das duas últimas frases: em 17/12 o Claude
+    respondeu "Qual gênero ou música o senhor quer de partida? Com Linkin Park tocando, posso usar
+    ela se preferir." e, sem o "?" no fim, a escuta não ouviu a resposta (tinha música tocando)."""
+    frases = re.findall(r"[^.!?…]+[.!?…]*", resposta.strip())
+    return any(f.rstrip().endswith("?") for f in frases[-2:])
+
+
 def notificar(texto, resposta, continuar=True, pergunta=None):
     """A resposta fecha a bolha da conversa: em cima o que você disse, embaixo o que ele respondeu.
     Também guarda a troca (memória da conversa) e avisa a escuta para ouvir a continuação.
     continuar=False: depois de tocar música ou abrir app não há o que continuar — e ouvir com a
     música tocando transcrevia a letra como se fosse pedido ("AC/Wide Explosão").
     pergunta: a resposta espera uma resposta sua mesmo sem "?" ("Me diga um gênero."). Sem ele,
-    vale o "?" no fim. Pergunta faz a escuta ouvir mesmo com música tocando."""
+    vale um "?" nas duas últimas frases. Pergunta faz a escuta ouvir mesmo com música tocando."""
     if interrompido():
         return
     # login vencido pede ação sua: a bolha aparece mesmo com as notificações só "importantes"
@@ -1496,7 +1505,7 @@ def notificar(texto, resposta, continuar=True, pergunta=None):
         os.makedirs(JV, exist_ok=True)
         # terminou perguntando: a escuta espera mais pela resposta (CONTINUACAO_PERGUNTA_S)
         if pergunta is None:
-            pergunta = resposta.rstrip().endswith("?")
+            pergunta = termina_perguntando(resposta)
         with open(CONTINUAR, "w") as f:
             f.write("pergunta" if pergunta else "")
 

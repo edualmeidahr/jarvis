@@ -312,6 +312,9 @@ Jarvis, Pula essa.	acao midia proxima
 
 # --- Modo descoberta (04/12): sem base pergunta; com base monta a fila. "toca X" segue sendo tocar
 Jarvis, modo descoberta.	descoberta
+Jarvis, Modo descoberto.	descoberta
+Jarvis, Modo de descoberta.	descoberta
+Jarvis, entra no modo descoberto de rock.	descoberta rock
 Jarvis, ativa o modo descoberta de rock dos anos 80.	descoberta rock dos anos 80
 Jarvis, quero conhecer músicas novas.	descoberta
 Jarvis, quero ouvir umas músicas diferentes.	descoberta
